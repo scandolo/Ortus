@@ -7,19 +7,25 @@ public enum UpdateInstaller {
         public var bundlePath: String
         /// This user can create and rename entries in the folder that holds the app.
         public var parentWritable: Bool
+        /// This user can write the app bundle. macOS refuses to rename a directory that isn't.
+        public var bundleWritable: Bool
         /// The app is open from a mounted disk image, or another read-only volume under /Volumes.
         public var onDiskImage: Bool
         /// macOS is running a translocated copy (the app was never moved out of a download).
         public var translocated: Bool
         /// Short account name that owns the parent folder, when the system can say.
         public var parentOwner: String?
+        /// Short account name that owns the app bundle, when the system can say.
+        public var bundleOwner: String?
 
-        public init(bundlePath: String, parentWritable: Bool, onDiskImage: Bool = false, translocated: Bool = false, parentOwner: String? = nil) {
+        public init(bundlePath: String, parentWritable: Bool, bundleWritable: Bool = true, onDiskImage: Bool = false, translocated: Bool = false, parentOwner: String? = nil, bundleOwner: String? = nil) {
             self.bundlePath = bundlePath
             self.parentWritable = parentWritable
+            self.bundleWritable = bundleWritable
             self.onDiskImage = onDiskImage
             self.translocated = translocated
             self.parentOwner = parentOwner
+            self.bundleOwner = bundleOwner
         }
     }
 
@@ -31,6 +37,8 @@ public enum UpdateInstaller {
         case outsideApplications
         /// Already in an Applications folder, which this user can't change.
         case folderNotWritable(folder: String, owner: String?)
+        /// The folder is writable, but macOS won't rename the bundle because this user can't write it.
+        case bundleNotWritable(owner: String?)
 
         /// Stable token for the log line. Not a path, and not an account name.
         public var checkName: String {
@@ -39,6 +47,7 @@ public enum UpdateInstaller {
             case .translocated: "translocated"
             case .outsideApplications: "outside-applications"
             case .folderNotWritable: "folder-not-writable"
+            case .bundleNotWritable: "bundle-not-writable"
             }
         }
 
@@ -47,7 +56,7 @@ public enum UpdateInstaller {
         public var revealsInFinder: Bool {
             switch self {
             case .diskImage, .translocated, .outsideApplications: true
-            case .folderNotWritable: false
+            case .folderNotWritable, .bundleNotWritable: false
             }
         }
 
@@ -67,6 +76,11 @@ public enum UpdateInstaller {
                     return "Ortus can’t update itself in \(folder) (owned by \(owner))."
                 }
                 return "Ortus can’t update itself in \(folder)."
+            case let .bundleNotWritable(owner):
+                if let owner {
+                    return "Ortus can’t replace this copy (owned by \(owner))."
+                }
+                return "Ortus can’t replace this copy."
             }
         }
     }
@@ -81,11 +95,10 @@ public enum UpdateInstaller {
     }
 
     /// Whether this user can swap the bundle. The installer renames it to a sibling in the
-    /// same folder and renames the new app into its place, so the folder has to be writable
-    /// and the app has to be a real installed copy. The bundle's own mode doesn't matter:
-    /// a rename doesn't write inside it. A root-owned app in a writable Applications folder
-    /// can still be replaced. A disk image or an App Translocation mount cannot, even when
-    /// a writability check would say otherwise.
+    /// same folder, then renames the new app into its place. macOS refuses to rename a
+    /// directory the caller can't write, even when the rename stays in that folder, so both
+    /// the folder and the bundle have to be writable. A disk image or an App Translocation
+    /// mount cannot be replaced even when a writability check would say otherwise.
     public static func canReplace(bundleAt bundle: URL) -> Bool {
         assess(bundleAt: bundle).canReplace
     }
@@ -95,11 +108,14 @@ public enum UpdateInstaller {
         let path = resolved.path
         let parent = parentPath(of: path)
         let translocated = isTranslocated(path)
+        let files = FileManager.default
         let place = Place(bundlePath: path,
-                          parentWritable: FileManager.default.isWritableFile(atPath: parent),
+                          parentWritable: files.isWritableFile(atPath: parent),
+                          bundleWritable: files.isWritableFile(atPath: path),
                           onDiskImage: !translocated && isDiskImage(resolved),
                           translocated: translocated,
-                          parentOwner: ownerAccount(of: parent))
+                          parentOwner: ownerAccount(of: parent),
+                          bundleOwner: ownerAccount(of: path))
         return Assessment(bundlePath: path, parentPath: parent, block: block(for: place))
     }
 
@@ -109,10 +125,14 @@ public enum UpdateInstaller {
         // the app" rather than "disk image": the person never opened a DMG.
         if place.translocated { return .translocated }
         if place.onDiskImage { return .diskImage }
-        if place.parentWritable { return nil }
-        let parent = parentPath(of: place.bundlePath)
-        if !isApplicationsFolder(parent) { return .outsideApplications }
-        return .folderNotWritable(folder: parent, owner: place.parentOwner)
+        if !place.parentWritable {
+            let parent = parentPath(of: place.bundlePath)
+            if !isApplicationsFolder(parent) { return .outsideApplications }
+            return .folderNotWritable(folder: parent, owner: place.parentOwner)
+        }
+        // macOS will not rename a directory this user can't write, even to a sibling name.
+        if !place.bundleWritable { return .bundleNotWritable(owner: place.bundleOwner) }
+        return nil
     }
 
     /// A bash script that waits for `pid` to exit, swaps `source` in at `target`, reopens

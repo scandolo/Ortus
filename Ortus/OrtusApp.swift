@@ -272,6 +272,8 @@ struct OrtusApp: App {
                                                                     installBlock: .diskImage)
             case "update-move": updateService.pinForSnapshot(.available(version: "1.2.0"), canInstallInPlace: false,
                                                               installBlock: .translocated)
+            case "update-bundle": updateService.pinForSnapshot(.available(version: "1.2.0"), canInstallInPlace: false,
+                                                                installBlock: .bundleNotWritable(owner: "root"))
             case "update-unverified": updateService.pinForSnapshot(.failed(UpdateService.unverifiedMessage))
             case "browser-setup-folder-error": focusManager.websites.pinFolderErrorForSnapshot()
             default: break

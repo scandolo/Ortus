@@ -96,14 +96,17 @@ struct UpdateTests {
         expect(version(readOnly) == "old")
         expect(!files.fileExists(atPath: readOnly.appendingPathComponent("Ortus.app").path))
 
-        // The bundle itself is read-only (another account owns it). The replace is a rename
-        // in the parent folder, so the install still runs and the new app ends up in place.
+        // macOS refuses to rename a directory this user can't write, even to a sibling in a
+        // writable folder. The script must leave the old app in place.
         let someoneElses = root.appendingPathComponent("Shared/Ortus.app", isDirectory: true)
         try makeApp(someoneElses, version: "old")
         try files.setAttributes([.posixPermissions: 0o555], ofItemAtPath: someoneElses.path)
-        expect(UpdateInstaller.canReplace(bundleAt: someoneElses))
+        guard case let .bundleNotWritable(owner)? = UpdateInstaller.assess(bundleAt: someoneElses).block else {
+            preconditionFailure("Expected a non-writable bundle to block the install")
+        }
+        expect(owner == NSUserName())
         expect(try update(someoneElses) == someoneElses.path)
-        expect(version(someoneElses) == "new")
+        expect(version(someoneElses) == "old")
         expect(!files.fileExists(atPath: someoneElses.appendingPathComponent("Ortus.app").path))
 
         // In Applications, but this user can't change the folder: name that folder, don't offer a move.
@@ -119,21 +122,23 @@ struct UpdateTests {
         expect(owner == NSUserName())
     }
 
-    /// The decision is a pure function of the path and a few flags. The bundle's own
-    /// mode is not one of them: replacing it only renames it inside its folder.
-    func replaceOnlyNeedsAWritableFolder() {
-        func place(_ path: String, writable: Bool, disk: Bool = false, translocated: Bool = false, owner: String? = nil) -> UpdateInstaller.Place {
-            UpdateInstaller.Place(bundlePath: path, parentWritable: writable, onDiskImage: disk, translocated: translocated, parentOwner: owner)
+    /// The decision is a pure function of the path and a few flags. macOS will not rename
+    /// a directory the caller can't write, so the bundle has to be writable as well as its folder.
+    func replaceNeedsAWritableFolderAndBundle() {
+        func place(_ path: String, writable: Bool, bundleWritable: Bool = true, disk: Bool = false, translocated: Bool = false, owner: String? = nil, bundleOwner: String? = nil) -> UpdateInstaller.Place {
+            UpdateInstaller.Place(bundlePath: path, parentWritable: writable, bundleWritable: bundleWritable, onDiskImage: disk, translocated: translocated, parentOwner: owner, bundleOwner: bundleOwner)
         }
-        func reason(_ path: String, writable: Bool, disk: Bool = false, translocated: Bool = false, owner: String? = nil) -> UpdateInstaller.Block? {
-            UpdateInstaller.block(for: place(path, writable: writable, disk: disk, translocated: translocated, owner: owner))
+        func reason(_ path: String, writable: Bool, bundleWritable: Bool = true, disk: Bool = false, translocated: Bool = false, owner: String? = nil, bundleOwner: String? = nil) -> UpdateInstaller.Block? {
+            UpdateInstaller.block(for: place(path, writable: writable, bundleWritable: bundleWritable, disk: disk, translocated: translocated, owner: owner, bundleOwner: bundleOwner))
         }
         expect(reason("/Applications/Ortus.app", writable: true) == nil)
-        // A root-owned bundle in a writable Applications folder used to fail the extra
-        // "bundle is writable" check. The rename doesn't need that.
-        expect(reason("/Applications/Ortus.app", writable: true, owner: "root") == nil)
         expect(reason("/Users/ada/Applications/Ortus.app", writable: true) == nil)
         expect(reason("/Users/ada/Downloads/Ortus.app", writable: true) == nil)
+        // The folder can be writable and still not enough: a root-owned bundle won't rename.
+        expect(reason("/Applications/Ortus.app", writable: true, bundleWritable: false, bundleOwner: "root")
+            == .some(.bundleNotWritable(owner: "root")))
+        expect(reason("/Applications/Ortus.app", writable: true, bundleWritable: false)
+            == .some(.bundleNotWritable(owner: nil)))
 
         expect(reason("/Volumes/Ortus/Ortus.app", writable: false, disk: true) == .some(.diskImage))
         expect(reason("/Volumes/Ortus/Ortus.app", writable: true, disk: true) == .some(.diskImage))
@@ -161,14 +166,20 @@ struct UpdateTests {
             == "Version 1.2.10 · Ortus can’t update itself in /Applications (owned by root).")
         expect(UpdateInstaller.Block.folderNotWritable(folder: "/Applications", owner: nil).statusLine(version: version)
             == "Version 1.2.10 · Ortus can’t update itself in /Applications.")
+        expect(UpdateInstaller.Block.bundleNotWritable(owner: "root").statusLine(version: version)
+            == "Version 1.2.10 · Ortus can’t replace this copy (owned by root).")
+        expect(UpdateInstaller.Block.bundleNotWritable(owner: nil).statusLine(version: version)
+            == "Version 1.2.10 · Ortus can’t replace this copy.")
         expect(UpdateInstaller.Block.diskImage.revealsInFinder)
         expect(UpdateInstaller.Block.translocated.revealsInFinder)
         expect(UpdateInstaller.Block.outsideApplications.revealsInFinder)
         expect(!UpdateInstaller.Block.folderNotWritable(folder: "/Applications", owner: "root").revealsInFinder)
+        expect(!UpdateInstaller.Block.bundleNotWritable(owner: "root").revealsInFinder)
         expect(UpdateInstaller.Block.diskImage.checkName == "disk-image")
         expect(UpdateInstaller.Block.translocated.checkName == "translocated")
         expect(UpdateInstaller.Block.outsideApplications.checkName == "outside-applications")
         expect(UpdateInstaller.Block.folderNotWritable(folder: "/Applications", owner: nil).checkName == "folder-not-writable")
+        expect(UpdateInstaller.Block.bundleNotWritable(owner: nil).checkName == "bundle-not-writable")
     }
 
     private func expectFailure(_ body: () throws -> String, file: StaticString = #file, line: UInt = #line) {
