@@ -253,13 +253,7 @@ struct SettingsView: View {
     private var updateRow: AnyView? {
         switch updateService.state {
         case let .available(version) where !updateService.canInstallInPlace:
-            return AnyView(OrtusListRow(title: "Update available",
-                                        subtitle: "Version \(version) · Ortus can’t update itself from this Mac account") {
-                OrtusIcon(.update, size: 18)
-            } trailing: {
-                Button("Download") { NSWorkspace.shared.open(UpdateService.downloadPage) }
-                    .buttonStyle(OrtusPrimaryButtonStyle(size: .small))
-            })
+            return AnyView(blockedUpdateRow(version: version))
         case let .available(version):
             return AnyView(OrtusListRow(title: "Update available",
                                         subtitle: !updateService.installsAfterFocus ? "Version \(version)"
@@ -301,6 +295,31 @@ struct SettingsView: View {
         case .idle, .checking:
             return nil
         }
+    }
+
+    /// An update exists, but this copy can't be swapped. The line says which check failed.
+    /// Download stays; Show in Finder is there when the fix is to move the app.
+    private func blockedUpdateRow(version: String) -> some View {
+        let block = updateService.installBlock
+        return OrtusListRow(title: "Update available",
+                            subtitle: block?.statusLine(version: version) ?? "Version \(version) · Ortus can’t update itself in place.") {
+            OrtusIcon(.update, size: 18)
+        } trailing: {
+            if block?.revealsInFinder == true {
+                VStack(alignment: .trailing, spacing: 8) {
+                    Button("Show in Finder") { updateService.revealRunningApp() }
+                        .buttonStyle(OrtusRowButtonStyle())
+                    downloadUpdateButton
+                }
+            } else {
+                downloadUpdateButton
+            }
+        }
+    }
+
+    private var downloadUpdateButton: some View {
+        Button("Download") { NSWorkspace.shared.open(UpdateService.downloadPage) }
+            .buttonStyle(OrtusPrimaryButtonStyle(size: .small))
     }
 
     private func setLaunchAtLogin(_ enabled: Bool) {

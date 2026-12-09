@@ -40,9 +40,14 @@ struct UpdateTests {
     func updateNeverLeavesABrokenApp() throws {
         let files = FileManager.default
         let root = files.temporaryDirectory.appendingPathComponent("OrtusUpdateChecks-\(UUID().uuidString)", isDirectory: true)
-        var locked: [URL] = []
         defer {
-            for url in locked { try? files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path) }
+            // A mode 0555 bundle is renamed aside by the swap, so restore the tree before deleting it.
+            func unlock(_ url: URL) {
+                try? files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
+                guard let children = try? files.contentsOfDirectory(at: url, includingPropertiesForKeys: nil) else { return }
+                for child in children { unlock(child) }
+            }
+            unlock(root)
             try? files.removeItem(at: root)
         }
         func makeApp(_ app: URL, version: String) throws {
@@ -73,7 +78,11 @@ struct UpdateTests {
 
         let writable = root.appendingPathComponent("Applications/Ortus.app", isDirectory: true)
         try makeApp(writable, version: "old")
-        expect(UpdateInstaller.canReplace(bundleAt: writable))
+        let writableAssessment = UpdateInstaller.assess(bundleAt: writable)
+        let resolvedWritable = writable.resolvingSymlinksInPath()
+        expect(writableAssessment.canReplace)
+        expect(writableAssessment.bundlePath == resolvedWritable.path)
+        expect(writableAssessment.parentPath == resolvedWritable.deletingLastPathComponent().path)
         expect(try update(writable) == writable.path)
         expect(version(writable) == "new")
         expect(try files.contentsOfDirectory(atPath: writable.deletingLastPathComponent().path) == ["Ortus.app"])
@@ -81,19 +90,85 @@ struct UpdateTests {
         let readOnly = root.appendingPathComponent("Locked/Ortus.app", isDirectory: true)
         try makeApp(readOnly, version: "old")
         try files.setAttributes([.posixPermissions: 0o555], ofItemAtPath: readOnly.deletingLastPathComponent().path)
-        locked.append(readOnly.deletingLastPathComponent())
         expect(!files.isWritableFile(atPath: readOnly.deletingLastPathComponent().path)) // as root nothing is read-only
-        expect(!UpdateInstaller.canReplace(bundleAt: readOnly)) // so Settings offers the download instead
+        expect(UpdateInstaller.assess(bundleAt: readOnly).block == .some(.outsideApplications)) // so Settings offers the download instead
         expect(try update(readOnly) == readOnly.path)
         expect(version(readOnly) == "old")
         expect(!files.fileExists(atPath: readOnly.appendingPathComponent("Ortus.app").path))
 
-        // An app another user installed: the folder is writable but the app isn't.
+        // The bundle itself is read-only (another account owns it). The replace is a rename
+        // in the parent folder, so the install still runs and the new app ends up in place.
         let someoneElses = root.appendingPathComponent("Shared/Ortus.app", isDirectory: true)
         try makeApp(someoneElses, version: "old")
         try files.setAttributes([.posixPermissions: 0o555], ofItemAtPath: someoneElses.path)
-        locked.append(someoneElses)
-        expect(!UpdateInstaller.canReplace(bundleAt: someoneElses))
+        expect(UpdateInstaller.canReplace(bundleAt: someoneElses))
+        expect(try update(someoneElses) == someoneElses.path)
+        expect(version(someoneElses) == "new")
+        expect(!files.fileExists(atPath: someoneElses.appendingPathComponent("Ortus.app").path))
+
+        // In Applications, but this user can't change the folder: name that folder, don't offer a move.
+        let applications = root.appendingPathComponent("Applications", isDirectory: true)
+        let installed = applications.appendingPathComponent("Ortus.app", isDirectory: true)
+        try makeApp(installed, version: "old")
+        try files.setAttributes([.posixPermissions: 0o555], ofItemAtPath: applications.path)
+        let blocked = UpdateInstaller.assess(bundleAt: installed)
+        guard case let .folderNotWritable(folder, owner)? = blocked.block else {
+            preconditionFailure("Expected the Applications folder to block the install, got \(String(describing: blocked.block))")
+        }
+        expect(folder == installed.resolvingSymlinksInPath().deletingLastPathComponent().path)
+        expect(owner == NSUserName())
+    }
+
+    /// The decision is a pure function of the path and a few flags. The bundle's own
+    /// mode is not one of them: replacing it only renames it inside its folder.
+    func replaceOnlyNeedsAWritableFolder() {
+        func place(_ path: String, writable: Bool, disk: Bool = false, translocated: Bool = false, owner: String? = nil) -> UpdateInstaller.Place {
+            UpdateInstaller.Place(bundlePath: path, parentWritable: writable, onDiskImage: disk, translocated: translocated, parentOwner: owner)
+        }
+        func reason(_ path: String, writable: Bool, disk: Bool = false, translocated: Bool = false, owner: String? = nil) -> UpdateInstaller.Block? {
+            UpdateInstaller.block(for: place(path, writable: writable, disk: disk, translocated: translocated, owner: owner))
+        }
+        expect(reason("/Applications/Ortus.app", writable: true) == nil)
+        // A root-owned bundle in a writable Applications folder used to fail the extra
+        // "bundle is writable" check. The rename doesn't need that.
+        expect(reason("/Applications/Ortus.app", writable: true, owner: "root") == nil)
+        expect(reason("/Users/ada/Applications/Ortus.app", writable: true) == nil)
+        expect(reason("/Users/ada/Downloads/Ortus.app", writable: true) == nil)
+
+        expect(reason("/Volumes/Ortus/Ortus.app", writable: false, disk: true) == .some(.diskImage))
+        expect(reason("/Volumes/Ortus/Ortus.app", writable: true, disk: true) == .some(.diskImage))
+
+        let translocated = "/private/var/folders/xx/yy/T/AppTranslocation/ABC/d/Ortus.app"
+        expect(reason(translocated, writable: false, disk: true, translocated: true) == .some(.translocated))
+        expect(reason(translocated, writable: true, translocated: true) == .some(.translocated))
+
+        expect(reason("/Users/ada/Downloads/Ortus.app", writable: false) == .some(.outsideApplications))
+        expect(reason("/Users/ada/Desktop/Ortus.app", writable: false, owner: "ada") == .some(.outsideApplications))
+
+        expect(reason("/Applications/Ortus.app", writable: false, owner: "root")
+            == .some(.folderNotWritable(folder: "/Applications", owner: "root")))
+        expect(reason("/Users/ada/Applications/Ortus.app", writable: false)
+            == .some(.folderNotWritable(folder: "/Users/ada/Applications", owner: nil)))
+
+        let version = "1.2.10"
+        expect(UpdateInstaller.Block.diskImage.statusLine(version: version)
+            == "Version 1.2.10 · Ortus is open from a read-only disk image. Drag it to Applications and open it from there.")
+        expect(UpdateInstaller.Block.translocated.statusLine(version: version)
+            == "Version 1.2.10 · Move Ortus to your Applications folder, then open it from there.")
+        expect(UpdateInstaller.Block.outsideApplications.statusLine(version: version)
+            == UpdateInstaller.Block.translocated.statusLine(version: version))
+        expect(UpdateInstaller.Block.folderNotWritable(folder: "/Applications", owner: "root").statusLine(version: version)
+            == "Version 1.2.10 · Ortus can’t update itself in /Applications (owned by root).")
+        expect(UpdateInstaller.Block.folderNotWritable(folder: "/Applications", owner: nil).statusLine(version: version)
+            == "Version 1.2.10 · Ortus can’t update itself in /Applications.")
+        expect(UpdateInstaller.Block.diskImage.revealsInFinder)
+        expect(UpdateInstaller.Block.translocated.revealsInFinder)
+        expect(UpdateInstaller.Block.outsideApplications.revealsInFinder)
+        expect(!UpdateInstaller.Block.folderNotWritable(folder: "/Applications", owner: "root").revealsInFinder)
+        expect(UpdateInstaller.Block.diskImage.checkName == "disk-image")
+        expect(UpdateInstaller.Block.translocated.checkName == "translocated")
+        expect(UpdateInstaller.Block.outsideApplications.checkName == "outside-applications")
+        expect(UpdateInstaller.Block.folderNotWritable(folder: "/Applications", owner: nil).checkName == "folder-not-writable")
     }
 
     private func expectFailure(_ body: () throws -> String, file: StaticString = #file, line: UInt = #line) {
