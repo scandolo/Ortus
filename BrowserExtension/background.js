@@ -1,11 +1,13 @@
 import { NATIVE_HOST } from './config.js';
-import { effectiveRules, matchingRule, networkRules } from './core.js';
+import { effectiveRules, matchingRule, networkRules, fixedWarningURL } from './core.js';
 
 let port;
 let connecting = false;
 let policy = null;
 let updateQueue = Promise.resolve();
 let retryTimer;
+// Ortus hears from this extension and it's allowed in incognito, so Ortus won't close the browser.
+let fixed = false;
 const blockedPage = chrome.runtime.getURL('blocked.html');
 
 async function protectOpenTabs(rules) {
@@ -17,15 +19,13 @@ async function protectOpenTabs(rules) {
   }
 }
 
-// Ortus opens /extension-off when this extension is off. Once it's back, that countdown is stale.
-async function closeWarningTabs() {
-  const stale = (await chrome.tabs.query({})).filter(tab => {
-    try {
-      const url = new URL(tab.url || '');
-      return url.pathname === '/extension-off' && ['ortusmode.com', 'localhost'].includes(url.hostname);
-    } catch { return false; }
-  });
-  if (stale.length) await chrome.tabs.remove(stale.map(tab => tab.id));
+// The countdown page Ortus opened is stale once Ortus hears from this extension: it switches to
+// saying so. Tabs still loading have their address in pendingUrl.
+async function markWarningTabsFixed(tabs) {
+  for (const tab of tabs || await chrome.tabs.query({})) {
+    const url = fixedWarningURL(tab.pendingUrl || tab.url);
+    if (tab.id !== undefined && url) await chrome.tabs.update(tab.id, { url }).catch(() => {});
+  }
 }
 
 // Chrome keeps running the background code it loaded, even after Ortus updates this folder,
@@ -88,17 +88,19 @@ async function connect() {
     const connection = chrome.runtime.connectNative(NATIVE_HOST);
     port = connection;
     connection.onMessage.addListener(message => {
-      if (port === connection) apply(message, true);
+      if (port !== connection) return;
+      apply(message, true);
+      if (incognito && !fixed) { fixed = true; markWarningTabsFixed().catch(() => {}); }
     });
     connection.onDisconnect.addListener(() => {
       const error = chrome.runtime.lastError?.message || 'Ortus connection closed.';
       if (port !== connection) return;
       port = null;
+      fixed = false;
       apply(null, false, error);
       retryTimer = setTimeout(connect, 3000);
     });
     connection.postMessage({ type: 'hello', clientID, browser, incognito });
-    if (incognito) closeWarningTabs().catch(() => {});
   } catch (error) {
     port = null;
     apply(null, false, error.message);
@@ -106,7 +108,8 @@ async function connect() {
   } finally { connecting = false; }
 }
 
-chrome.tabs.onUpdated.addListener((_id, change) => {
+chrome.tabs.onUpdated.addListener((_id, change, tab) => {
+  if (fixed && change.url) markWarningTabsFixed([tab]).catch(() => {});
   if (change.url || change.status === 'complete') {
     const rules = effectiveRules(policy);
     if (rules.length) protectOpenTabs(rules).catch(() => {});
@@ -125,6 +128,7 @@ chrome.runtime.onMessage.addListener((message, _sender, reply) => {
   if (message?.type === 'reconnect') {
     const old = port;
     port = null;
+    fixed = false;
     old?.disconnect();
     connect();
   }

@@ -156,17 +156,39 @@ struct BlockingTests {
     func browserWithoutExtensionIsWarnedThenClosedAndStartsOverWhenReopened() {
         let now = date("2026-10-05T10:00:00Z")
         var guardian = BrowserGuard()
-        expect(guardian.update(unprotected: [7], now: now).isEmpty)
-        expect(guardian.update(unprotected: [7], now: now + 9).isEmpty) // still launching
-        expect(guardian.update(unprotected: [7], now: now + 10) == [7: .warn])
+        func tick(_ second: Int, _ unprotected: Set<Int32> = [7], inUse: Int32? = 7) -> [Int32: BrowserGuard.Step] {
+            guardian.update(unprotected: unprotected, inUse: inUse, now: now + TimeInterval(second))
+        }
+        for second in 0...9 { expect(tick(second).isEmpty) } // still launching
+        expect(tick(10) == [7: .warn])
         expect(guardian.closesAt(7) == now + 70)
-        expect(guardian.update(unprotected: [7], now: now + 11).isEmpty) // warned once
-        expect(guardian.update(unprotected: [7], now: now + 70) == [7: .close])
-        expect(guardian.update(unprotected: [8], now: now + 71).isEmpty) // reopened: new process
+        expect(tick(11).isEmpty) // warned once
+        expect(tick(69, inUse: nil).isEmpty) // switching away doesn't stop the countdown
+        expect(tick(70, inUse: nil) == [7: .close])
+        expect(tick(71, [8], inUse: 8).isEmpty) // reopened: new process
         expect(guardian.closesAt(7) == nil)
-        expect(guardian.update(unprotected: [], now: now + 75).isEmpty) // extension back on
-        expect(guardian.update(unprotected: [8], now: now + 80).isEmpty)
-        expect(guardian.update(unprotected: [8], now: now + 90) == [8: .warn])
+        expect(tick(72, []).isEmpty) // extension back on
+        for second in 73...82 { expect(tick(second, [8], inUse: 8).isEmpty) }
+        expect(tick(83, [8], inUse: 8) == [8: .warn])
+        expect(tick(84, []).isEmpty) // fixed during the countdown: called off
+        expect(guardian.closesAt(8) == nil)
+    }
+
+    func browserIsOnlyWarnedAfterTenSecondsInUse() {
+        let now = date("2026-10-05T10:00:00Z")
+        var guardian = BrowserGuard()
+        // In the background, or in front with no window: never reopened to warn, however long.
+        for second in 0...120 { expect(guardian.update(unprotected: [7], inUse: nil, now: now + TimeInterval(second)).isEmpty) }
+        // Coming back after that is a fresh start: a profile reconnecting in a few seconds sees no warning.
+        for second in 121...130 { expect(guardian.update(unprotected: [7], inUse: 7, now: now + TimeInterval(second)).isEmpty) }
+        expect(guardian.update(unprotected: [7], inUse: nil, now: now + 131).isEmpty)
+        // Time in use adds up across visits: nine seconds before, one more now.
+        expect(guardian.update(unprotected: [7], inUse: 7, now: now + 140).isEmpty)
+        expect(guardian.update(unprotected: [7], inUse: 7, now: now + 141) == [7: .warn])
+        // A Mac waking from sleep with the browser in front counts two seconds, not the night.
+        var asleep = BrowserGuard()
+        expect(asleep.update(unprotected: [9], inUse: 9, now: now).isEmpty)
+        expect(asleep.update(unprotected: [9], inUse: 9, now: now + 3600).isEmpty)
     }
 
     func selectionDeduplicatesAndKeepsEscapeToolsAvailable() {
@@ -337,6 +359,7 @@ struct CoreChecks {
         try checks.restartAndEmergencySuppressionPreserveFocusState()
         checks.browserRulesUseLongestMatchingSessionAndCrashLease()
         checks.browserWithoutExtensionIsWarnedThenClosedAndStartsOverWhenReopened()
+        checks.browserIsOnlyWarnedAfterTenSecondsInUse()
         checks.selectionDeduplicatesAndKeepsEscapeToolsAvailable()
         try checks.storeAndUnpackedExtensionsAreBothAllowed()
         checks.nativeFramingIsLittleEndianAndBounded()

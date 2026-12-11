@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { effectiveRules, matchingRule, networkRules, originalURL, validDomain, siteGroups, connectionMessage, offlineMessage, timeLeft } from '../core.js';
+import { effectiveRules, matchingRule, networkRules, originalURL, validDomain, siteGroups, connectionMessage, offlineMessage, timeLeft, fixedWarningURL } from '../core.js';
 import { glyph } from '../glyphs.js';
 
 const policy = { schemaVersion: 1, generatedAt: 100, heartbeatExpiresAt: 120, rules: [{ domain: 'linkedin.com', expiresAt: 150 }] };
@@ -79,4 +79,12 @@ test('time left rounds up to whole minutes and never reads zero', () => {
   assert.equal(timeLeft(-5), '1 minute');
   assert.equal(timeLeft(60 * 60), '1 hour');
   assert.equal(timeLeft(125 * 60), '2 hours 5 minutes');
+});
+test('a countdown page Ortus called off says so, keeping what it knew', () => {
+  assert.equal(fixedWarningURL('https://ortusmode.com/extension-off?browser=Dia&closes=1797001148&reason=incognito'),
+    'https://ortusmode.com/extension-off?browser=Dia&closes=1797001148&reason=incognito&ok=1');
+  assert.equal(fixedWarningURL('http://localhost:8765/extension-off?browser=Arc'), 'http://localhost:8765/extension-off?browser=Arc&ok=1');
+  for (const url of ['https://ortusmode.com/extension-off?browser=Dia&ok=1', 'https://ortusmode.com/', 'https://evil.test/extension-off', '', undefined, 'chrome://newtab/']) {
+    assert.equal(fixedWarningURL(url), null);
+  }
 });

@@ -57,33 +57,46 @@ public struct BrowserClient: Codable, Sendable {
 /// During a website session, a browser that has used Ortus must keep the extension on.
 /// Without it, the browser gets a warning, then a countdown, then it is closed.
 public struct BrowserGuard: Sendable {
-    /// Quiet time first: covers a browser launching and the helper restarting after an update.
+    /// Time in use before the warning: covers a browser launching, a profile window reopening
+    /// and the helper restarting after an update.
     public static let warnAfter: TimeInterval = 10
     public static let countdown: TimeInterval = 60
     public enum Step: Equatable, Sendable { case warn, close }
-    private var since: [Int32: Date] = [:]
-    private var warned: Set<Int32> = []
+    private var used: [Int32: TimeInterval] = [:]
+    private var warned: [Int32: Date] = [:]
+    private var last: Date?
+    private var lastInUse: Int32?
     public init() {}
 
-    /// `unprotected` holds the browser processes running without a working extension.
+    /// `unprotected` holds the browser processes running without a working extension; `inUse` is the
+    /// one the user is looking at (in front, with a window). Only time in use counts toward the warning,
+    /// so a browser in the background or with no windows is never reopened to show it. Once warned,
+    /// the countdown runs out wherever the user goes.
     /// A process that recovers or quits is forgotten, so a reopened browser starts over.
-    public mutating func update(unprotected: Set<Int32>, now: Date) -> [Int32: Step] {
-        since = since.filter { unprotected.contains($0.key) }
-        warned.formIntersection(unprotected)
+    public mutating func update(unprotected: Set<Int32>, inUse: Int32?, now: Date) -> [Int32: Step] {
+        // A late tick (sleep, a busy main thread) counts as two seconds at most.
+        let elapsed = last.map { min(max(now.timeIntervalSince($0), 0), 2) } ?? 0
+        let wasInUse = lastInUse
+        last = now
+        lastInUse = inUse
+        used = used.filter { unprotected.contains($0.key) }
+        warned = warned.filter { unprotected.contains($0.key) }
         var steps: [Int32: Step] = [:]
         for pid in unprotected {
-            let start = since[pid] ?? now
-            since[pid] = start
-            if now >= start + Self.warnAfter + Self.countdown { steps[pid] = .close }
-            else if now >= start + Self.warnAfter, warned.insert(pid).inserted { steps[pid] = .warn }
+            if let warnedAt = warned[pid] {
+                if now >= warnedAt + Self.countdown { steps[pid] = .close }
+            } else if pid == inUse {
+                let total = (used[pid] ?? 0) + (pid == wasInUse ? elapsed : 0)
+                used[pid] = total
+                if total >= Self.warnAfter { warned[pid] = now; steps[pid] = .warn }
+            }
         }
         return steps
     }
 
     /// When a warned browser will close.
     public func closesAt(_ pid: Int32) -> Date? {
-        guard warned.contains(pid), let start = since[pid] else { return nil }
-        return start + Self.warnAfter + Self.countdown
+        warned[pid].map { $0 + Self.countdown }
     }
 }
 

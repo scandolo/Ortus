@@ -87,7 +87,8 @@
   <!-- Opened by Ortus in a browser whose extension went off during a focus session:
        /extension-off?browser=Arc&closes=<unix seconds>
        When the extension is on but not allowed in incognito, Ortus adds
-       &reason=incognito&app=<bundle id>&scheme=<its URL scheme>&ext=<extension id>. -->
+       &reason=incognito&app=<bundle id>&scheme=<its URL scheme>&ext=<extension id>.
+       Once Ortus hears from the extension again, the extension adds &ok=1: the countdown is off. -->
   <main class="doc">
     <div class="doc-wrap">
       <h1 id="title">Your browser closes soon</h1>
@@ -105,7 +106,7 @@
 
       <section class="doc-card" id="incognito" aria-labelledby="incognito-title" hidden>
         <h2 id="incognito-title">Turn on <span class="setting">Allow in Incognito</span></h2>
-        <p>Three steps. Once it's on, this tab closes by itself.</p>
+        <p>Three steps. Once it's on, the countdown stops.</p>
         <button class="btn btn-primary" id="open-setting" type="button" hidden>Open Ortus's Details page</button>
         <p class="small open-note" id="open-note" hidden>Does steps 1 and 2 for you.</p>
         <ol class="fix-steps">
@@ -159,6 +160,15 @@
       document.querySelectorAll(".report").forEach(function (link) {
         link.href = "mailto:support@ortusmode.com?subject=" + encodeURIComponent("Ortus closed " + browser + " but the extension was on");
       });
+
+      // Fixed in time: the extension reopened this page with ok=1 once Ortus heard from it again.
+      if (params.get("ok")) {
+        document.title = browser + " stays open";
+        title.textContent = browser + " stays open";
+        document.getElementById("lede").textContent = "All set. The Ortus extension is working again, private windows included, so Ortus won't close " + browser + ". You can close this tab.";
+        document.getElementById("generic").hidden = true;
+        return;
+      }
 
       // The extension is on but not allowed in incognito: say exactly that, and walk through the three steps.
       if (params.get("reason") === "incognito") {
