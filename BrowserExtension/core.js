@@ -73,3 +73,14 @@ export function timeLeft(seconds) {
   const hours = Math.floor(minutes / 60), rest = minutes % 60;
   return rest ? `${count(hours, 'hour')} ${count(rest, 'minute')}` : count(hours, 'hour');
 }
+// Ortus opens ortusmode.com/extension-off with a countdown when this extension is off or not allowed
+// in incognito. Once Ortus hears from it again, that countdown is called off: the same page with ok=1
+// says so. Returns null for any other page, or one already saying so.
+export function fixedWarningURL(url) {
+  try {
+    const page = new URL(url);
+    if (page.pathname !== '/extension-off' || !['ortusmode.com', 'localhost'].includes(page.hostname) || page.searchParams.has('ok')) return null;
+    page.searchParams.set('ok', '1');
+    return page.href;
+  } catch { return null; }
+}

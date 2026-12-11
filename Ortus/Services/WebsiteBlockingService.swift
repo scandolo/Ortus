@@ -103,7 +103,10 @@ final class WebsiteBlockingService: ObservableObject {
             guard let id = app.bundleIdentifier, !app.isTerminated else { return false }
             return guarded.contains(id) && !protectedBrowsers.contains(id)
         }
-        let steps = browserGuard.update(unprotected: Set(browsers.map(\.processIdentifier)), now: now)
+        let unprotected = Set(browsers.map(\.processIdentifier))
+        let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        let inUse = front.flatMap { unprotected.contains($0) && Self.hasWindowOnScreen($0) ? $0 : nil }
+        let steps = browserGuard.update(unprotected: unprotected, inUse: inUse, now: now)
         var next: ClosingBrowser?
         for app in browsers {
             let name = app.localizedName ?? "Your browser"
@@ -131,6 +134,13 @@ final class WebsiteBlockingService: ObservableObject {
             }
         }
         if closingBrowser != next { closingBrowser = next }
+    }
+
+    /// A browser in front can still have no window, right after its last one closes. Owner and
+    /// layer need no Screen Recording permission (only window titles do).
+    private static func hasWindowOnScreen(_ pid: pid_t) -> Bool {
+        let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        return windows.contains { ($0[kCGWindowOwnerPID as String] as? Int) == Int(pid) && ($0[kCGWindowLayer as String] as? Int) == 0 }
     }
 
     /// Why the Load unpacked folder couldn't be updated. Only a folder install needs it, so it shows on Show folder.
