@@ -7,20 +7,13 @@ export function effectiveRules(policy, now = Date.now() / 1000) {
   return policy.rules.filter(rule => validDomain(rule.domain) && Number.isFinite(rule.expiresAt) && rule.expiresAt > now);
 }
 
-// Work tools that live on a blocked site but have no feed stay open: the Slack API pages, and
-// LinkedIn's ads (Campaign Manager and the LinkedIn for Business site).
-export const openHosts = ['api.slack.com', 'business.linkedin.com'];
-export const openPaths = [{ domain: 'linkedin.com', path: '/campaignmanager' }];
-const within = (host, domain) => host === domain || host.endsWith('.' + domain);
-
 export function matchingRule(url, rules) {
   try {
     const parsed = new URL(url);
     if (!['http:', 'https:'].includes(parsed.protocol)) return null;
     const host = parsed.hostname.toLowerCase().replace(/\.$/, '');
-    if (openHosts.includes(host)) return null;
-    if (openPaths.some(open => within(host, open.domain) && (parsed.pathname === open.path || parsed.pathname.startsWith(open.path + '/')))) return null;
-    return rules.filter(rule => within(host, rule.domain))
+    if (host === 'api.slack.com' || /(^|\.)linkedin\.com$/.test(host) && parsed.pathname.startsWith('/campaignmanager')) return null; // work tools
+    return rules.filter(rule => host === rule.domain || host.endsWith('.' + rule.domain))
       .sort((a, b) => b.expiresAt - a.expiresAt)[0] ?? null;
   } catch { return null; }
 }
@@ -28,17 +21,12 @@ export function matchingRule(url, rules) {
 export function networkRules(rules, extensionURL) {
   const domains = [...new Set(rules.map(rule => rule.domain))].sort();
   if (!domains.length) return [];
-  // An open page wins over the block, and so does everything it loads.
-  // Overlap either way: blocking linkedin.com or www.linkedin.com both cover Campaign Manager.
-  const open = openPaths.filter(page => domains.some(domain => within(page.domain, domain) || within(domain, page.domain)))
-    .map((page, index) => ({ id: 3 + index, priority: 3, action: { type: 'allowAllRequests' },
-      condition: { requestDomains: [page.domain], regexFilter: '^https?://[^/]+' + page.path + '([/?#]|$)', resourceTypes: ['main_frame'] } }));
   return [
     { id: 1, priority: 2, action: { type: 'redirect', redirect: { regexSubstitution: extensionURL + 'blocked.html#redirect=\\0' } },
-      condition: { requestDomains: domains, excludedRequestDomains: openHosts, regexFilter: '^https?://.*', resourceTypes: ['main_frame'] } },
+      condition: { requestDomains: domains, excludedRequestDomains: ['api.slack.com'], regexFilter: '^https?://.*', resourceTypes: ['main_frame'] } },
     { id: 2, priority: 1, action: { type: 'block' },
-      condition: { requestDomains: domains, excludedRequestDomains: openHosts, excludedResourceTypes: ['main_frame'] } },
-    ...open,
+      condition: { requestDomains: domains, excludedRequestDomains: ['api.slack.com'], excludedResourceTypes: ['main_frame'] } },
+    { id: 3, priority: 3, action: { type: 'allowAllRequests' }, condition: { urlFilter: '||linkedin.com/campaignmanager', resourceTypes: ['main_frame'] } },
   ];
 }
 

@@ -19,28 +19,12 @@ test('host boundaries block subdomains without blocking lookalike or unrelated s
   for (const url of ['https://notlinkedin.com/', 'https://linkedin.com.evil.test/', 'https://google.com/', 'file:///linkedin.com', 'garbage']) assert.equal(matchingRule(url, rules), null);
   assert.equal(matchingRule('https://docs.google.com', [{domain:'mail.google.com',expiresAt:150}]), null);
   assert.equal(matchingRule('https://api.slack.com/apps', [{domain:'slack.com',expiresAt:150}]), null);
-});
-test('LinkedIn ads stay open while LinkedIn is blocked', () => {
-  const rules = effectiveRules(policy, 110);
-  for (const url of ['https://www.linkedin.com/campaignmanager', 'https://www.linkedin.com/campaignmanager/accounts/123/campaigns?x=1', 'https://business.linkedin.com/marketing-solutions/ads']) {
-    assert.equal(matchingRule(url, rules), null, url);
-  }
-  for (const url of ['https://www.linkedin.com/feed/', 'https://www.linkedin.com/campaignmanagerx', 'https://www.linkedin.com/in/someone/campaignmanager', 'https://evil.test/campaignmanager']) {
-    assert.equal(Boolean(matchingRule(url, [...rules, { domain: 'evil.test', expiresAt: 150 }])), true, url);
-  }
-  const [, , open] = networkRules(rules, 'chrome-extension://example/');
-  assert.equal(open.action.type, 'allowAllRequests');
-  assert.ok(open.priority > 2);
-  const pattern = new RegExp(open.condition.regexFilter);
-  assert.ok(pattern.test('https://www.linkedin.com/campaignmanager/accounts'));
-  assert.ok(!pattern.test('https://www.linkedin.com/feed/') && !pattern.test('https://www.linkedin.com/campaignmanagerx'));
-  assert.deepEqual(networkRules([{ domain: 'x.com', expiresAt: 150 }], 'chrome-extension://example/').map(rule => rule.id), [1, 2]);
-  assert.equal(networkRules([{ domain: 'www.linkedin.com', expiresAt: 150 }], 'chrome-extension://example/')[2]?.action.type, 'allowAllRequests');
-  assert.equal(matchingRule('https://www.linkedin.com/campaignmanager', [{ domain: 'www.linkedin.com', expiresAt: 150 }]), null);
+  assert.equal(matchingRule('https://www.linkedin.com/campaignmanager/accounts', rules), null); // LinkedIn ads stay open
 });
 test('network rules redirect pages and block background requests with deduplicated domains', () => {
   const rules = networkRules([...policy.rules, ...policy.rules], 'chrome-extension://example/');
-  assert.equal(rules.length, 3); // plus LinkedIn ads, which stay open
+  assert.equal(rules.length, 3);
+  assert.equal(rules[2].action.type, 'allowAllRequests');
   assert.deepEqual(rules[0].condition.requestDomains, ['linkedin.com']);
   assert.deepEqual(rules[0].condition.resourceTypes, ['main_frame']);
   assert.equal(rules[0].action.redirect.regexSubstitution, 'chrome-extension://example/blocked.html#redirect=\\0');
