@@ -19,10 +19,12 @@ test('host boundaries block subdomains without blocking lookalike or unrelated s
   for (const url of ['https://notlinkedin.com/', 'https://linkedin.com.evil.test/', 'https://google.com/', 'file:///linkedin.com', 'garbage']) assert.equal(matchingRule(url, rules), null);
   assert.equal(matchingRule('https://docs.google.com', [{domain:'mail.google.com',expiresAt:150}]), null);
   assert.equal(matchingRule('https://api.slack.com/apps', [{domain:'slack.com',expiresAt:150}]), null);
+  assert.equal(matchingRule('https://www.linkedin.com/campaignmanager/accounts', rules), null); // LinkedIn ads stay open
 });
 test('network rules redirect pages and block background requests with deduplicated domains', () => {
   const rules = networkRules([...policy.rules, ...policy.rules], 'chrome-extension://example/');
-  assert.equal(rules.length, 2);
+  assert.equal(rules.length, 3);
+  assert.equal(rules[2].action.type, 'allowAllRequests');
   assert.deepEqual(rules[0].condition.requestDomains, ['linkedin.com']);
   assert.deepEqual(rules[0].condition.resourceTypes, ['main_frame']);
   assert.equal(rules[0].action.redirect.regexSubstitution, 'chrome-extension://example/blocked.html#redirect=\\0');
