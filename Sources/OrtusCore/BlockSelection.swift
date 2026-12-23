@@ -137,6 +137,12 @@ public struct FocusMode: Codable, Equatable, Identifiable, Sendable {
     public static let everything = Self(id: "everything", name: "Everything", blocked: .union(BlockingPreset.all.map(\.selection)))
     /// `social` is the default for new sessions.
     public static let builtIn = [social, messages, everything]
+    /// The built-in modes with the user's edits in place of the originals, in the same order.
+    public static func builtIn(edited: [Self]) -> [Self] {
+        builtIn.map { mode in edited.first { $0.id == mode.id } ?? mode }
+    }
+    /// A built-in mode as it ships; nil for a custom mode.
+    public var original: Self? { Self.builtIn.first { $0.id == id } }
 
     /// The mode whose targets are exactly `selection`, if any. Older versions could save
     /// two modes with one list; the first is the one a picker shows as chosen.
