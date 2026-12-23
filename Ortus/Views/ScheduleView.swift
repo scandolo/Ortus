@@ -56,7 +56,7 @@ struct ScheduleView: View {
 
                         if isAddingNew {
                             ScheduleInlineEditor(
-                                schedule: FocusSchedule(blocked: FocusMode.social.blocked),
+                                schedule: FocusSchedule(blocked: focusManager.modes[0].blocked),
                                 title: "New schedule",
                                 onSave: { schedule in
                                     focusManager.addSchedule(schedule)

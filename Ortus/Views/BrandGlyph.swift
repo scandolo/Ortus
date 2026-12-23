@@ -218,6 +218,8 @@ struct BlockedStack: View {
     var size: CGFloat = 26
     var limit = 3
     var showsMore = true
+    /// Off when nothing is blocked any more: every circle at full strength.
+    var fades = true
 
     @Environment(\.colorScheme) private var scheme
 
@@ -243,7 +245,7 @@ struct BlockedStack: View {
                 ForEach(Array(shown.enumerated()), id: \.element.id) { index, item in
                     mark(item)
                         .frame(width: size, height: size)
-                        .background(Circle().fill(Self.fill(index: index, locked: scheme == .dark)))
+                        .background(Circle().fill(Self.fill(index: fades ? index : 0, locked: scheme == .dark)))
                         .overlay(Circle().strokeBorder(ground, lineWidth: 2))
                         .zIndex(Double(shown.count - index))
                 }
@@ -258,7 +260,7 @@ struct BlockedStack: View {
                     .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(OrtusTheme.cardChip))
             }
         }
-        .help(items.map(\.name).joined(separator: ", "))
+        .blockedNames(items)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Blocks " + items.map(\.name).joined(separator: ", "))
     }
@@ -272,30 +274,90 @@ struct BlockedStack: View {
     }
 }
 
-/// Up to three marks that summarise a mode in a list: small sand circles, overlapping.
+/// Three marks that summarise a mode in a list, then how many more it blocks: small sand
+/// circles, overlapping. Hovering names everything.
 struct ModeGlyphs: View {
     let selection: BlockSelection
 
-    static func identifiers(for selection: BlockSelection) -> [String] {
-        let presets = BlockingPreset.all.filter { selection.fullyContains($0) }.map(\.id)
-        let websites = selection.websites.compactMap { BrandGlyph.websiteID(for: $0) }
-        let applications = selection.applications.compactMap { BrandGlyph.applicationID(for: $0) }
-        var seen = Set<String>()
-        return Array((presets + websites + applications).filter { seen.insert($0).inserted }.prefix(3))
+    /// Socials and messages take turns, so a mode that blocks both looks like it: with one
+    /// kind first, Everything and Socials showed the same three marks.
+    @MainActor static func ordered(_ items: [BlockedItem]) -> [BlockedItem] {
+        func rank(_ item: BlockedItem) -> (Int, Int) {
+            for (kind, presets) in [BlockingPreset.social, BlockingPreset.messages].enumerated() {
+                if let index = presets.firstIndex(where: { $0.id == item.glyph }) { return (index, kind) }
+            }
+            return (item.glyph.isEmpty ? 99 : 98, 0)
+        }
+        return items.enumerated().sorted { a, b in
+            let (ra, rb) = (rank(a.element), rank(b.element))
+            return ra != rb ? ra < rb : a.offset < b.offset
+        }.map(\.element)
     }
 
     var body: some View {
-        let ids = Self.identifiers(for: selection)
-        HStack(spacing: -4) {
-            if ids.isEmpty {
-                OrtusIcon(.blocked, size: 12).frame(width: 22, height: 22)
-                    .background(Circle().fill(OrtusTheme.fill))
-            }
-            ForEach(ids, id: \.self) { id in
-                BrandGlyph(id: id, size: 12)
+        let items = Self.ordered(BlockedItem.all(in: selection))
+        HStack(spacing: 6) {
+            HStack(spacing: -4) {
+                ForEach(items.prefix(3)) { item in
+                    Group {
+                        if item.glyph.isEmpty && item.isApp { OrtusIcon(.app, size: 12) } else { BrandGlyph(id: item.glyph, size: 12) }
+                    }
                     .frame(width: 22, height: 22)
                     .background(Circle().fill(OrtusTheme.fill))
+                }
             }
+            // A fixed width keeps the marks of every row in one column.
+            Text(items.count > 3 ? "+\(items.count - 3)" : "")
+                .font(OrtusTheme.Typo.badge).monospacedDigit()
+                .foregroundStyle(OrtusTheme.textMuted)
+                .frame(width: 18, alignment: .leading)
         }
+        .blockedNames(items, alignment: .trailing)
+    }
+}
+
+// MARK: - Names on hover
+
+/// The names behind a row of marks, in a small bubble above it while the pointer is there.
+/// Drawn by Ortus because macOS holds back its own tooltips in an app that isn't active, and
+/// the menu bar panel opens without activating Ortus.
+private struct BlockedNames: ViewModifier {
+    let items: [BlockedItem]
+    let alignment: HorizontalAlignment
+    @State private var isHovering = false
+    @Environment(\.snapshotState) private var snapshotState
+
+    private var isShown: Bool {
+        isHovering || snapshotState == "modes-hover" && alignment == .trailing && items.count == BlockingPreset.all.count
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .contentShape(Rectangle())
+            .onHover { isHovering = $0 }
+            // The bubble grows up from a zero-height line along the top edge.
+            .overlay(alignment: .top) { Color.clear.frame(height: 0).overlay(alignment: Alignment(horizontal: alignment, vertical: .bottom)) {
+                if isShown, !items.isEmpty {
+                    Text(items.map(\.name).joined(separator: ", "))
+                        .font(OrtusFont.text(13, .medium))
+                        .foregroundStyle(OrtusTheme.onStrong)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 11).padding(.vertical, 8)
+                        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(OrtusTheme.strong))
+                        .frame(width: 236, alignment: Alignment(horizontal: alignment, vertical: .bottom))
+                        .padding(.bottom, 6)
+                        .allowsHitTesting(false)
+                        .transition(.opacity)
+                }
+            } }
+            .animation(.easeOut(duration: 0.12), value: isShown)
+            .zIndex(isShown ? 1 : 0)
+    }
+}
+
+extension View {
+    func blockedNames(_ items: [BlockedItem], alignment: HorizontalAlignment = .leading) -> some View {
+        modifier(BlockedNames(items: items, alignment: alignment))
     }
 }

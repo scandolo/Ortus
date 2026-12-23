@@ -63,8 +63,8 @@ struct ModePicker: View {
         }
         .modifier(BoxedCard(boxed: boxed))
         .onAppear {
-            if snapshotState == "modes" || snapshotState == "schedule-modes" { expanded = true }
-            if snapshotState == "mode-edit" || snapshotState == "mode-delete", let current, !current.isBuiltIn { edit(current) }
+            if snapshotState?.hasPrefix("modes") == true || snapshotState == "schedule-modes" { expanded = true }
+            if snapshotState == "mode-edit" || snapshotState == "mode-delete", let current { edit(current) }
         }
     }
 
@@ -90,9 +90,7 @@ struct ModePicker: View {
             }
             .buttonStyle(OrtusPressableStyle(inset: 4))
             .accessibilityAddTraits(isCurrent ? .isSelected : [])
-            if !mode.isBuiltIn {
-                Button("Edit") { edit(mode) }.buttonStyle(OrtusGhostButtonStyle())
-            }
+            Button("Edit") { edit(mode) }.buttonStyle(OrtusGhostButtonStyle()).accessibilityLabel("Edit \(mode.name)")
             Button(action: select) { ModeGlyphs(selection: mode.blocked) }
                 .buttonStyle(OrtusPressableStyle(inset: 4)).accessibilityHidden(true).focusable(false)
         }
@@ -125,7 +123,7 @@ struct ModeEditor: View {
     @Environment(\.snapshotState) private var snapshotState
 
     /// The mode as saved, before any edits in this sheet.
-    private var saved: FocusMode? { focusManager.customModes.first { $0.id == mode.id } }
+    private var saved: FocusMode? { focusManager.modes.first { $0.id == mode.id } }
     private var isExisting: Bool { saved != nil }
     /// A mode that already blocks exactly this list. Saving would make a copy of it.
     private var duplicate: FocusMode? { FocusMode.duplicate(of: mode, in: focusManager.modes) }
@@ -152,7 +150,13 @@ struct ModeEditor: View {
                 TextField("Mode name", text: $mode.name).textFieldStyle(OrtusTextFieldStyle())
                 BlockingTargetsEditor(selection: $mode.blocked)
                 HStack {
-                    if isExisting {
+                    if let original = mode.original {
+                        // A built-in mode can always go back to how it shipped. Save applies it.
+                        if mode != original {
+                            Button("Reset to default") { mode = original }
+                                .buttonStyle(OrtusGhostButtonStyle())
+                        }
+                    } else if isExisting {
                         Button("Delete mode") { confirmingDelete = true }
                             .buttonStyle(OrtusGhostButtonStyle())
                     }
@@ -372,57 +376,57 @@ struct ClosingBrowserRow: View {
     }
 }
 
-/// The setup steps, shown in a modal. The Chrome Web Store is the install path.
+/// Website blocking, one row per browser the person uses: what's still missing there, and the one
+/// button that fixes it. A row ticks itself once the extension reports back, so nothing says "Done".
 /// Ortus Preview also shows "Install from a folder" (Load unpacked), the only way it connects.
 struct BrowserSetupModal: View {
     @ObservedObject var service: WebsiteBlockingService
     @EnvironmentObject var router: PanelRouter
     @Environment(\.snapshotState) private var snapshotState
     @State private var showFolderInstall = false
+    /// Set when the sheet opens, so rows don't trade places as browsers open and connect.
+    @State private var browsers: [SupportedBrowser] = []
 
-    /// Detail under step 1, for the browsers it offers.
-    private func storeDetail(_ suggested: [SupportedBrowser]) -> String? {
-        if service.availableBrowsers.isEmpty { return "Safari and Firefox aren't supported." }
-        if suggested.isEmpty { return "Added in " + ListFormatter.localizedString(byJoining: service.connectedBrowsers) + "." }
-        if suggested.count > 1 { return "Opens the Chrome Web Store in that browser." }
-        return nil
+    private func setup(_ browser: SupportedBrowser) -> WebsiteBlockingService.BrowserSetup {
+        if snapshotState == "browser-setup-mixed" { return browser.name == "Chrome" ? .blocking : .incognitoOff }
+        return service.setup(of: browser)
+    }
+
+    @ViewBuilder private func row(_ browser: SupportedBrowser, isNext: Bool) -> some View {
+        let state = setup(browser)
+        HStack(spacing: 12) {
+            BrowserAppIcon(browser: browser)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(browser.name).font(OrtusTheme.Typo.headline)
+                Text(state.status).font(OrtusTheme.Typo.caption).foregroundStyle(OrtusTheme.textMuted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 8)
+            if let action = state.action {
+                let button = Button(action) {
+                    if state == .incognitoOff { service.openIncognitoSetting(browserID: browser.id) } else { service.openStoreListing(browserID: browser.id) }
+                }
+                .accessibilityLabel(state == .incognitoOff ? "Allow Ortus in private windows in \(browser.name)" : "Add Ortus to \(browser.name)")
+                // One primary: the next browser to fix.
+                if isNext { button.buttonStyle(OrtusPrimaryButtonStyle(size: .small)) } else { button.buttonStyle(OrtusSecondaryButtonStyle(size: .small)) }
+            } else {
+                OrtusIcon(.check, size: 18).frame(width: 56).accessibilityLabel("Ready")
+            }
+        }
+        .frame(minHeight: 68)
     }
 
     var body: some View {
-        // Only the browsers this person uses and hasn't connected yet, their default first.
-        let suggested = service.suggestedBrowsers
-        OrtusModal(title: "Block websites in your browser", onClose: { router.modal = nil }) {
+        let next = browsers.first { setup($0) != .blocking }?.id
+        OrtusModal(title: "Block websites in\nyour browsers", onClose: { router.modal = nil }) {
             VStack(alignment: .leading, spacing: OrtusTheme.spacingMD) {
-                Text("A one-time setup in each browser you use, from the Chrome Web Store.")
-                    .font(OrtusTheme.Typo.callout).foregroundStyle(OrtusTheme.textMuted)
-                    .fixedSize(horizontal: false, vertical: true)
-                OrtusGroup {
-                    VStack(alignment: .leading, spacing: 0) {
-                        OrtusStepRow(number: 1, title: "Add the Ortus extension", detail: storeDetail(suggested)) {
-                            if suggested.count == 1, let browser = suggested.first {
-                                Button("Add to \(browser.name)") { service.openStoreListing(browserID: browser.id) }
-                                    .buttonStyle(OrtusSecondaryButtonStyle(size: .small))
-                            } else if service.availableBrowsers.isEmpty {
-                                Button("Open store") { service.openStoreListing(browserID: nil) }
-                                    .buttonStyle(OrtusSecondaryButtonStyle(size: .small))
-                            }
-                        }
-                        if suggested.count > 1 {
-                            FlowLayout {
-                                ForEach(suggested) { browser in
-                                    Button("Add to \(browser.name)") { service.openStoreListing(browserID: browser.id) }
-                                        .buttonStyle(OrtusSecondaryButtonStyle(size: .small))
-                                }
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.leading, 52)
-                            .padding(.trailing, OrtusTheme.spacingMD)
-                            .padding(.bottom, 12)
-                        }
-                    }
-                    OrtusGroupDivider()
-                    // Without it, blocked sites stay open in private windows, and Ortus closes the browser during focus.
-                    OrtusStepRow(number: 2, title: "Turn on Allow in Incognito", detail: "In the extension’s Details, so private windows are covered.") { EmptyView() }
+                VStack(spacing: 0) {
+                    ForEach(browsers) { row($0, isNext: $0.id == next) }
+                }
+                if browsers.isEmpty {
+                    Text("Ortus needs \(SupportedBrowser.names). Safari and Firefox aren’t supported.")
+                        .font(OrtusTheme.Typo.callout).foregroundStyle(OrtusTheme.textMuted)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 // Load unpacked is only for the preview: it connects to its own folder, not the store build.
                 if service.preview {
@@ -484,19 +488,28 @@ struct BrowserSetupModal: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
-                HStack {
-                    if !service.connectedBrowsers.isEmpty {
-                        HStack(spacing: 6) {
-                            OrtusIcon(.check, size: 14)
-                            Text("Connected to \(service.connectedBrowsers.joined(separator: ", "))")
-                        }
-                        .font(OrtusFont.text(13, .semibold))
-                    }
-                    Spacer()
-                    Button("Done") { router.modal = nil }.buttonStyle(OrtusPrimaryButtonStyle())
-                }
             }
         }
-        .onAppear { if snapshotState?.hasPrefix("browser-setup-folder") == true { showFolderInstall = true } }
+        .onAppear {
+            browsers = service.browsersInUse
+            if snapshotState == "browser-setup-mixed" { browsers = SupportedBrowser.all.filter { ["Chrome", "Dia"].contains($0.name) } }
+            if snapshotState?.hasPrefix("browser-setup-folder") == true { showFolderInstall = true }
+        }
+    }
+}
+
+/// The browser's own icon, from the installed app.
+private struct BrowserAppIcon: View {
+    let browser: SupportedBrowser
+    var body: some View {
+        Group {
+            if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: browser.id) {
+                Image(nsImage: NSWorkspace.shared.icon(forFile: url.path)).resizable().scaledToFit()
+            } else {
+                OrtusIcon(.globe, size: 24)
+            }
+        }
+        .frame(width: 40, height: 40)
+        .accessibilityHidden(true)
     }
 }

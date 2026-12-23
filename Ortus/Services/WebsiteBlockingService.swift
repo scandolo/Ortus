@@ -9,8 +9,31 @@ final class WebsiteBlockingService: ObservableObject {
     var availableBrowsers: [SupportedBrowser] {
         SupportedBrowser.all.filter { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0.id) != nil }
     }
-    /// The installed browsers this person uses and hasn't connected yet, the one to set up first.
-    var suggestedBrowsers: [SupportedBrowser] {
+    /// What a browser still needs before Ortus blocks websites in it.
+    enum BrowserSetup: Equatable {
+        case blocking, incognitoOff, notConnected
+        var status: String {
+            switch self {
+            case .blocking: "Blocking, private windows too"
+            case .incognitoOff: "Private windows not blocked"
+            case .notConnected: "Not blocking yet"
+            }
+        }
+        var action: String? {
+            switch self {
+            case .blocking: nil
+            case .incognitoOff: "Allow"
+            case .notConnected: "Add"
+            }
+        }
+    }
+    func setup(of browser: SupportedBrowser) -> BrowserSetup {
+        if incognitoOff[browser.id] != nil { return .incognitoOff }
+        return connectedBrowserIDs.contains(browser.id) ? .blocking : .notConnected
+    }
+
+    /// The installed browsers this person uses, plus any that's connected, the one to set up first.
+    var browsersInUse: [SupportedBrowser] {
         let installed = availableBrowsers
         let defaultBrowser = NSWorkspace.shared.urlForApplication(toOpen: URL(string: "https://ortusmode.com")!)
             .flatMap { Bundle(url: $0)?.bundleIdentifier }
@@ -23,8 +46,9 @@ final class WebsiteBlockingService: ObservableObject {
             lastUsed[browser.id] = try? localState.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
         }
         let ids = SupportedBrowser.suggested(installed: installed.map(\.id), defaultBrowser: defaultBrowser, running: running,
-                                             lastUsed: lastUsed, connected: connectedBrowserIDs)
-        return ids.compactMap { id in installed.first { $0.id == id } }
+                                             lastUsed: lastUsed, connected: [])
+        let connected = installed.map(\.id).filter { !ids.contains($0) && connectedBrowserIDs.union(incognitoOff.keys).contains($0) }
+        return (ids + connected).compactMap { id in installed.first { $0.id == id } }
     }
     /// The next browser Ortus will close because its extension is off. `incognitoOff`: the
     /// extension is on but not allowed in incognito, so one switch on its Details page fixes it.
