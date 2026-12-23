@@ -218,8 +218,6 @@ struct BlockedStack: View {
     var size: CGFloat = 26
     var limit = 3
     var showsMore = true
-    /// Off when nothing is blocked any more: every circle at full strength.
-    var fades = true
 
     @Environment(\.colorScheme) private var scheme
 
@@ -245,7 +243,7 @@ struct BlockedStack: View {
                 ForEach(Array(shown.enumerated()), id: \.element.id) { index, item in
                     mark(item)
                         .frame(width: size, height: size)
-                        .background(Circle().fill(Self.fill(index: fades ? index : 0, locked: scheme == .dark)))
+                        .background(Circle().fill(Self.fill(index: index, locked: scheme == .dark)))
                         .overlay(Circle().strokeBorder(ground, lineWidth: 2))
                         .zIndex(Double(shown.count - index))
                 }

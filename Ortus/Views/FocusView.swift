@@ -288,7 +288,7 @@ struct FocusView: View {
 
     // MARK: - Finished
 
-    /// The session ran to its end: how long, and what's open again.
+    /// The session ran to its end: how long you were focused.
     private func finishedState(_ finished: FinishedFocus) -> some View {
         VStack(alignment: .leading, spacing: 26) {
             Spacer(minLength: 0)
@@ -304,13 +304,9 @@ struct FocusView: View {
                 .minimumScaleFactor(0.6)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel("\(FocusView.spokenDuration(Double(finished.minutes) * 60)), done")
-            HStack(spacing: 12) {
-                BlockedStack(items: BlockedItem.all(in: finished.blocked), ground: OrtusTheme.canvas, size: 30, limit: 6, fades: false)
-                Text(genZ ? "back open" : "Open again").font(OrtusTheme.Typo.button)
-            }
         }
         .padding(.horizontal, 4)
-        .padding(.bottom, 12)
+        .padding(.bottom, 18)
     }
 
     /// Asks the agent and goes to its tab. Without an agent, the tab shows how to set one up.
