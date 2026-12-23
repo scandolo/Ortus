@@ -49,7 +49,7 @@ struct ModePicker: View {
             if expanded {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(focusManager.modes) { mode in modeRow(mode) }
-                    Button { edit(FocusMode(name: focusManager.nextCustomModeName, blocked: selection)) } label: {
+                    Button { edit(FocusMode(name: focusManager.nextCustomModeName, blocked: BlockSelection())) } label: {
                         HStack(spacing: 10) {
                             OrtusIcon(.plus, size: 14)
                             Text("New custom mode").font(OrtusFont.text(14, .bold))
@@ -128,6 +128,16 @@ struct ModeEditor: View {
     /// A mode that already blocks exactly this list. Saving would make a copy of it.
     private var duplicate: FocusMode? { FocusMode.duplicate(of: mode, in: focusManager.modes) }
 
+    /// Why the mode can't be saved yet. nil when it can.
+    private var missing: String? {
+        if mode.blocked.isEmpty { return "Add something to block" }
+        if let duplicate { return "Same list as \(duplicate.name)" }
+        return mode.name.trimmingCharacters(in: .whitespaces).isEmpty ? "Name this mode" : nil
+    }
+    @ViewBuilder private var missingLabel: some View {
+        if let missing { Text(missing).font(OrtusTheme.Typo.bodyMedium).foregroundStyle(OrtusTheme.textMuted) }
+    }
+
     var body: some View {
         Group {
             if confirmingDelete, let saved {
@@ -149,6 +159,7 @@ struct ModeEditor: View {
             VStack(alignment: .leading, spacing: OrtusTheme.spacingMD) {
                 TextField("Mode name", text: $mode.name).textFieldStyle(OrtusTextFieldStyle())
                 BlockingTargetsEditor(selection: $mode.blocked)
+                if isExisting { missingLabel } // the button row already has Reset or Delete
                 HStack {
                     if let original = mode.original {
                         // A built-in mode can always go back to how it shipped. Save applies it.
@@ -160,6 +171,7 @@ struct ModeEditor: View {
                         Button("Delete mode") { confirmingDelete = true }
                             .buttonStyle(OrtusGhostButtonStyle())
                     }
+                    if !isExisting { missingLabel }
                     Spacer()
                     Button(isExisting ? "Save mode" : "Create mode") {
                         focusManager.saveMode(mode)
@@ -167,7 +179,7 @@ struct ModeEditor: View {
                         router.modal = nil
                     }
                     .buttonStyle(OrtusPrimaryButtonStyle())
-                    .disabled(mode.name.trimmingCharacters(in: .whitespaces).isEmpty || mode.blocked.isEmpty || duplicate != nil)
+                    .disabled(missing != nil)
                 }
             }
         }

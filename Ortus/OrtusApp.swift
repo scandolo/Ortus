@@ -262,7 +262,9 @@ struct OrtusApp: App {
             case "chat-setup": .chatSetup
             case "chat-intro", "chat-intro-no-agent": .chatIntro
             case "focus-intro": .focusIntro(selection: focusManager.manualSelection, minutes: 90) {}
-            case "mode-editor": .modeEditor(FocusMode(name: focusManager.nextCustomModeName, blocked: focusManager.manualSelection)) { _ in }
+            case "mode-editor": .modeEditor(FocusMode(name: focusManager.nextCustomModeName, blocked: BlockSelection())) { _ in }
+            case "mode-editor-same": .modeEditor(FocusMode(name: focusManager.nextCustomModeName, blocked: FocusMode.social.blocked)) { _ in }
+            case "mode-edit-same": .modeEditor(FocusMode(id: FocusMode.social.id, name: "Socials", blocked: FocusMode.messages.blocked)) { _ in }
             case "end-focus-early": .endFocusEarly
             default: nil
             }

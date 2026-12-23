@@ -69,7 +69,9 @@ enum SnapshotHarness {
             await render("focus-intro", tab: 0, state: "focus-intro")
             await render("focus-modes", tab: 0, height: 760, state: "modes")
             await render("focus-modes-hover", tab: 0, height: 760, state: "modes-hover")
-            await render("mode-editor", tab: 0, height: 760, state: "mode-editor")
+            await render("mode-editor", tab: 0, state: "mode-editor")
+            await render("mode-editor-same", tab: 0, height: 760, state: "mode-editor-same")
+            await render("mode-edit-same", tab: 0, height: 760, state: "mode-edit-same")
             // The end of a session: both kinds of target, then a websites-only one of an odd length.
             for (name, minutes, blocked) in [("focus-finished", 120.0, BlockSelection.union([FocusMode.messages.blocked, .init(websites: ["linkedin.com", "reddit.com", "x.com", "twitter.com"])])),
                                              ("focus-finished-long", 150.0, FocusMode.everything.blocked)] {
