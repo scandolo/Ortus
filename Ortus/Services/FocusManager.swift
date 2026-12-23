@@ -161,12 +161,15 @@ final class FocusManager: ObservableObject {
     func addSchedule(_ schedule: FocusSchedule) {
         guard schedule.hasValidTimeRange, !schedule.blocked.isEmpty else { return }
         schedules.append(schedule); ScheduleStore.save(schedules); refresh()
+        requestNotificationPermission()
         Analytics.capture("schedule_added", ["days_count": schedule.days.count])
     }
     func updateSchedule(_ schedule: FocusSchedule) {
         guard !activeScheduleIDs.contains(schedule.id), schedule.hasValidTimeRange, !schedule.blocked.isEmpty,
               let index = schedules.firstIndex(where: { $0.id == schedule.id }) else { return }
+        let turnedOn = schedule.isEnabled && !schedules[index].isEnabled
         schedules[index] = schedule; ScheduleStore.save(schedules); refresh()
+        if turnedOn { requestNotificationPermission() }
     }
     func deleteSchedule(_ schedule: FocusSchedule) {
         guard !activeScheduleIDs.contains(schedule.id) else { return }
@@ -357,10 +360,14 @@ final class FocusManager: ObservableObject {
     }
     static let finishedNotificationID = "focus-finished"
 
-    /// macOS asks once, right after the user locks in by hand: a moment they chose, so the
-    /// prompt never lands in the middle of a scheduled session.
+    /// macOS asks once, right after the user locks in by hand, adds a schedule or turns one
+    /// on: moments they chose, so the prompt never lands in the middle of a scheduled session.
     func requestNotificationPermission() {
         guard showNotifications, Bundle.main.bundleIdentifier != nil else { return }
+        #if DEBUG
+        // The snapshot harness adds schedules: it must not make macOS ask the person at the Mac.
+        if ProcessInfo.processInfo.environment["ORTUS_SNAPSHOT_DIR"] != nil { return }
+        #endif
         Task { _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) }
     }
 
