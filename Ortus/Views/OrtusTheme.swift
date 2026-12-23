@@ -16,6 +16,7 @@ import SwiftUI
 // │                                                                      │
 // │  2. ORANGE IS RARE. Persimmon marks the sun, the locked state and at │
 // │     most one action per screen. Never text on bone (2.4:1).          │
+// │     People's avatars are sunrises, so each has an orange sun.        │
 // │     Problems use the persimmon warning triangle (OrtusProblemIcon).  │
 // │                                                                      │
 // │  3. ONE TYPE FAMILY. Archivo Black (OrtusFont.display) for big words │

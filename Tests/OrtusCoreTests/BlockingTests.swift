@@ -404,6 +404,7 @@ struct CoreChecks {
         chat.parsesAnswersIntoBlocksAndQuoteCards()
         chat.labelsTimesRelativeToNow()
         try chat.claudeLocationMustBeARunnableFile()
+        SunriseAvatarTests().everyoneKeepsTheirOwnSunrise()
         let update = UpdateTests()
         update.feedOnlyPointsAtOurHosts()
         update.versionsCompareNumerically()
@@ -422,6 +423,6 @@ struct CoreChecks {
         usage.focusDescribesKindModeAndSizeWithoutNames()
         try AgentTests.runAll()
         try InstallerTests.runAll()
-        print("PASS: 56 Ortus core checks (validation, migration, stable default identity, schedules, overlap, grace skip, recovery, browser lease, browser guard, incognito off, browser suggestions, store extension, framing, modes, mode migration, duplicate modes, edited built-in modes, finished focus, chat stream, chat blocks, Claude Code location, update feed, update verification, safe update swap, credential migration, companion registration, preview-only developer mode, usage events, agent engines: Codex events, sign-in status, Codex commands, desktop app copies, Claude Code release manifest, install signature checks)")
+        print("PASS: 57 Ortus core checks (validation, migration, stable default identity, schedules, overlap, grace skip, recovery, browser lease, browser guard, incognito off, browser suggestions, store extension, framing, modes, mode migration, duplicate modes, edited built-in modes, finished focus, chat stream, chat blocks, sunrise avatars, Claude Code location, update feed, update verification, safe update swap, credential migration, companion registration, preview-only developer mode, usage events, agent engines: Codex events, sign-in status, Codex commands, desktop app copies, Claude Code release manifest, install signature checks)")
     }
 }

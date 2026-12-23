@@ -277,7 +277,7 @@ private struct QuoteCard: View {
                 .padding(.leading, 36)
         case .message(let message):
             HStack(alignment: .top, spacing: 10) {
-                avatar(message.from)
+                PersonAvatar(name: Self.sender(message.from))
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
                         Text(message.from).font(OrtusFont.text(14, .bold))
@@ -294,13 +294,6 @@ private struct QuoteCard: View {
                 }
             }
         }
-    }
-
-    private func avatar(_ name: String) -> some View {
-        Text(name.first.map { String($0).uppercased() } ?? "?")
-            .font(OrtusTheme.Typo.badge)
-            .frame(width: 26, height: 26)
-            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(OrtusTheme.cardChip))
     }
 
     // MARK: Email
@@ -338,6 +331,36 @@ private struct QuoteCard: View {
     private static func sender(_ from: String) -> String {
         let name = from.replacingOccurrences(of: #"\s*[(<].*[)>]\s*$"#, with: "", options: .regularExpression)
         return name.isEmpty ? from : name
+    }
+}
+
+/// A person's own sunrise. One cell is one point, so it stays crisp. The name is always
+/// written beside it, so VoiceOver skips it.
+private struct PersonAvatar: View {
+    let name: String
+
+    var body: some View {
+        let cells = SunriseAvatar(name: name).cells
+        Canvas { context, _ in
+            for (index, tone) in cells.enumerated() {
+                let cell = CGRect(x: index % SunriseAvatar.size, y: index / SunriseAvatar.size, width: 1, height: 1)
+                context.fill(Path(cell), with: .color(Self.color(tone)))
+            }
+        }
+        .frame(width: CGFloat(SunriseAvatar.size), height: CGFloat(SunriseAvatar.size))
+        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .accessibilityHidden(true)
+    }
+
+    private static func color(_ tone: SunriseAvatar.Tone) -> Color {
+        switch tone {
+        case .ink: OrtusTheme.ink
+        case .muted: OrtusTheme.boneMuted
+        case .stone: OrtusTheme.stone
+        case .sand: OrtusTheme.sand
+        case .bone: OrtusTheme.bone
+        case .sun: OrtusTheme.persimmon
+        }
     }
 }
 
