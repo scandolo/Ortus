@@ -204,8 +204,8 @@ struct FocusView: View {
                         VStack(alignment: .leading, spacing: 10) {
                             HStack(spacing: 8) {
                                 OrtusIcon(.locked, size: 14)
-                                Text("Locked in · \(focusManager.currentSessionName ?? "Focus")".uppercased())
-                                    .font(OrtusFont.text(12, .bold)).tracking(1.3)
+                                Text("Locked in · \(focusManager.currentSessionName ?? "Focus")")
+                                    .font(OrtusFont.text(15, .semibold))
                             }
                             .foregroundStyle(OrtusTheme.accent)
                             Text(remaining > 0 ? Self.formatDuration(remaining) : (genZ ? "wrapping up" : "Ending"))

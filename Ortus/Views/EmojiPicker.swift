@@ -112,9 +112,8 @@ struct EmojiPickerPopover: View {
 
     private func sectionView(title: String, entries: [EmojiCatalog.Entry]) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(title.uppercased())
+            Text(title)
                 .font(OrtusTheme.Typo.section)
-                .tracking(1.2)
                 .foregroundStyle(OrtusTheme.textMuted)
             LazyVGrid(columns: columns, spacing: 2) {
                 ForEach(entries, id: \.code) { entry in

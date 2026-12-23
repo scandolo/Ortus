@@ -141,8 +141,8 @@ enum OrtusTheme {
         static let caption = OrtusFont.text(13)
         /// Small metadata.
         static let meta = OrtusFont.text(12)
-        /// Uppercase labels. Use with .tracking(1.3).
-        static let section = OrtusFont.text(11, .bold)
+        /// Labels above a group of rows. Sentence case, never all caps.
+        static let section = OrtusFont.text(14, .semibold)
         /// Small badges and counts.
         static let badge = OrtusFont.text(12, .bold)
         /// Medium buttons.
@@ -495,9 +495,8 @@ struct OrtusSectionHeader: View {
     var color: Color = OrtusTheme.textMuted
 
     var body: some View {
-        Text(title.uppercased())
+        Text(title)
             .font(OrtusTheme.Typo.section)
-            .tracking(1.3)
             .foregroundStyle(color)
     }
 }
