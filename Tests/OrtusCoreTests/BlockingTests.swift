@@ -247,6 +247,29 @@ struct BlockingTests {
         expect(FocusMode.builtIn.allSatisfy(\.isBuiltIn) && !FocusMode(name: "Mine", blocked: .slackOnly).isBuiltIn)
     }
 
+    func editedBuiltInModesKeepTheirPlaceAndTheirOriginal() {
+        var socials = FocusMode.social
+        socials.name = "Feeds"; socials.blocked = .union([socials.blocked, .init(websites: ["youtube.com"])])
+        let modes = FocusMode.builtIn(edited: [socials])
+        expect(modes.map(\.id) == FocusMode.builtIn.map(\.id) && modes[0] == socials && modes[1] == .messages)
+        expect(modes[0].isBuiltIn && modes[0].original == .social)
+        expect(FocusMode(name: "Mine", blocked: .slackOnly).original == nil)
+        expect(FocusMode.matching(FocusMode.social.blocked, in: modes) == nil && FocusMode.matching(socials.blocked, in: modes)?.name == "Feeds")
+        expect(FocusMode.builtIn(edited: []) == FocusMode.builtIn)
+    }
+
+    func aFinishedFocusSaysHowLongAndWhatIsOpen() {
+        let end = Calendar.current.date(bySettingHour: 12, minute: 0, second: 0, of: Date())!
+        func finished(_ minutes: Double, _ blocked: BlockSelection = .standard) -> FinishedFocus {
+            FinishedFocus(start: end.addingTimeInterval(-minutes * 60), end: end, blocked: blocked)
+        }
+        expect([0.2, 45, 60, 90, 120, 150, 240].map { finished($0).length } == ["1 min", "45 min", "1 hour", "90 min", "2 hours", "2 h 30 min", "4 hours"])
+        expect(finished(60).openAgain == "Your apps and sites are open again.")
+        expect(finished(60, FocusMode.social.blocked).openAgain == "Your sites are open again.")
+        expect(finished(60, .slackOnly).openAgain == "Your apps are open again.")
+        expect(finished(60).isNews(now: end.addingTimeInterval(3600)) && !finished(60).isNews(now: end.addingTimeInterval(86400)))
+    }
+
     func onlyUpgradersGetCustomModesFromSchedules() {
         let standard = FocusSchedule(blocked: .standard)
         // A fresh install's default schedule is the app's suggestion: no "Custom 1".
@@ -369,6 +392,8 @@ struct CoreChecks {
         checks.presetEditingPreservesUnrelatedTargets()
         checks.partialPresetsDescribeActualCoverage()
         checks.builtInModesAreNamedAndRecognised()
+        checks.editedBuiltInModesKeepTheirPlaceAndTheirOriginal()
+        checks.aFinishedFocusSaysHowLongAndWhatIsOpen()
         checks.onlyUpgradersGetCustomModesFromSchedules()
         checks.aListNamesOneMode()
         let chat = ChatTests()
@@ -397,6 +422,6 @@ struct CoreChecks {
         usage.focusDescribesKindModeAndSizeWithoutNames()
         try AgentTests.runAll()
         try InstallerTests.runAll()
-        print("PASS: 54 Ortus core checks (validation, migration, stable default identity, schedules, overlap, grace skip, recovery, browser lease, browser guard, incognito off, browser suggestions, store extension, framing, modes, mode migration, duplicate modes, chat stream, chat blocks, Claude Code location, update feed, update verification, safe update swap, credential migration, companion registration, preview-only developer mode, usage events, agent engines: Codex events, sign-in status, Codex commands, desktop app copies, Claude Code release manifest, install signature checks)")
+        print("PASS: 56 Ortus core checks (validation, migration, stable default identity, schedules, overlap, grace skip, recovery, browser lease, browser guard, incognito off, browser suggestions, store extension, framing, modes, mode migration, duplicate modes, edited built-in modes, finished focus, chat stream, chat blocks, Claude Code location, update feed, update verification, safe update swap, credential migration, companion registration, preview-only developer mode, usage events, agent engines: Codex events, sign-in status, Codex commands, desktop app copies, Claude Code release manifest, install signature checks)")
     }
 }

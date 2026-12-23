@@ -4,6 +4,7 @@ import OrtusCore
 struct FocusView: View {
     @EnvironmentObject var focusManager: FocusManager
     @EnvironmentObject var router: PanelRouter
+    @EnvironmentObject var claudeCodeService: ClaudeCodeService
     @Environment(\.snapshotState) private var snapshotState
     @AppStorage("genZMode") private var genZ = false
     @AppStorage("didStartFocusSession") private var didStartFocusSession = false
@@ -29,13 +30,16 @@ struct FocusView: View {
                             gracePeriodState
                         } else if focusManager.isInFocus {
                             activeFocusState
+                        } else if let finished = focusManager.finishedFocusToShow {
+                            finishedState(finished)
                         } else {
                             idleState
                         }
                     }
                     .padding(OrtusTheme.spacingMD)
-                    // The grace countdown sits in the middle of the panel, not at the top.
-                    .frame(maxWidth: .infinity, minHeight: inGracePeriod ? proxy.size.height : nil, alignment: .leading)
+                    // The grace countdown sits in the middle of the panel and the end of a session
+                    // at the bottom, not at the top.
+                    .frame(maxWidth: .infinity, minHeight: inGracePeriod || focusManager.finishedFocusToShow != nil ? proxy.size.height : nil, alignment: .leading)
                 }
             }
             footer
@@ -56,6 +60,22 @@ struct FocusView: View {
                     .help("End the cancellation window and lock in this session now")
                 Button(genZ ? "nvm" : "Never mind") { focusManager.revertFocusSession() }
                     .buttonStyle(OrtusSecondaryButtonStyle(fullWidth: true))
+            }
+            .padding([.horizontal, .bottom], OrtusTheme.spacingMD)
+        } else if focusManager.finishedFocusToShow != nil {
+            HStack(spacing: 10) {
+                Button(action: askWhatIMissed) {
+                    HStack(spacing: 9) {
+                        OrtusIcon(.agent, size: 18)
+                        Text(genZ ? "what did i miss?" : "What did I miss?")
+                    }
+                }
+                .buttonStyle(OrtusPrimaryButtonStyle(size: .large, fullWidth: true))
+                // As tall as the large primary beside it, in the regular button type.
+                Button { focusManager.dismissFinishedFocus() } label: {
+                    Text(genZ ? "close" : "Close").frame(height: OrtusTheme.controlHeightLG)
+                }
+                .buttonStyle(OrtusSecondaryButtonStyle())
             }
             .padding([.horizontal, .bottom], OrtusTheme.spacingMD)
         } else if !focusManager.isInFocus {
@@ -108,6 +128,7 @@ struct FocusView: View {
         didStartFocusSession = true
         focusManager.startFocusSession(name: "Focus", duration: manualDuration * 60)
         if skipGrace, focusManager.isInGracePeriod { focusManager.skipGracePeriod() }
+        focusManager.requestNotificationPermission()
     }
 
     /// "Lock in · 90 min". Gen Z mode keeps its own words.
@@ -183,8 +204,8 @@ struct FocusView: View {
                         VStack(alignment: .leading, spacing: 10) {
                             HStack(spacing: 8) {
                                 OrtusIcon(.locked, size: 14)
-                                Text("Locked in · \(focusManager.currentSessionName ?? "Focus")".uppercased())
-                                    .font(OrtusFont.text(12, .bold)).tracking(1.3)
+                                Text("Locked in · \(focusManager.currentSessionName ?? "Focus")")
+                                    .font(OrtusFont.text(15, .semibold))
                             }
                             .foregroundStyle(OrtusTheme.accent)
                             Text(remaining > 0 ? Self.formatDuration(remaining) : (genZ ? "wrapping up" : "Ending"))
@@ -219,8 +240,6 @@ struct FocusView: View {
                     Text(items.count == 1 ? items[0].name : "\(items.count) blocked")
                         .font(OrtusFont.text(14, .semibold))
                 }
-                .contentShape(Rectangle())
-                .help(items.map(\.name).joined(separator: ", "))
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel("Blocked: " + items.map(\.name).joined(separator: ", "))
                 .padding(.top, 4)
@@ -265,6 +284,36 @@ struct FocusView: View {
             return max(end.timeIntervalSince(start), 1)
         }
         return max(end.timeIntervalSinceNow * 2, 60 * 15)
+    }
+
+    // MARK: - Finished
+
+    /// The session ran to its end: how long you were focused.
+    private func finishedState(_ finished: FinishedFocus) -> some View {
+        VStack(alignment: .leading, spacing: 26) {
+            Spacer(minLength: 0)
+            OrtusMark(width: 80).accessibilityHidden(true)
+            // Two lines set tighter than the font's own line height.
+            VStack(alignment: .leading, spacing: -10) {
+                Text("\(finished.length),")
+                Text(genZ ? "done fr." : "done.")
+            }
+                .font(OrtusFont.display(62))
+                .tracking(-2.5)
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("\(FocusView.spokenDuration(Double(finished.minutes) * 60)), done")
+        }
+        .padding(.horizontal, 4)
+        .padding(.bottom, 18)
+    }
+
+    /// Asks the agent and goes to its tab. Without an agent, the tab shows how to set one up.
+    private func askWhatIMissed() {
+        if claudeCodeService.isConfigured { claudeCodeService.sendMessage("What did I miss?") }
+        focusManager.dismissFinishedFocus()
+        router.requestedTab = 2
     }
 
     // MARK: - Idle

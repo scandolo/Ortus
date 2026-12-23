@@ -21,18 +21,27 @@ final class FocusManager: ObservableObject {
     @Published var manualSelection: BlockSelection = .standard {
         didSet { if let data = try? JSONEncoder().encode(manualSelection) { UserDefaults.standard.set(data, forKey: "manualBlockSelection") } }
     }
-    /// Optional user-built modes. Built-in modes live in `FocusMode.builtIn`.
+    /// Built-in modes the user changed, by id. The originals stay in `FocusMode.builtIn`.
+    @Published private(set) var editedModes: [FocusMode] = [] {
+        didSet { if let data = try? JSONEncoder().encode(editedModes) { UserDefaults.standard.set(data, forKey: "editedBuiltInModes") } }
+    }
+    /// Optional user-built modes.
     @Published var customModes: [FocusMode] = [] {
         didSet { if let data = try? JSONEncoder().encode(customModes) { UserDefaults.standard.set(data, forKey: "customFocusModes") } }
     }
     @Published var blockingError: String?
-    @Published var completionMessage: String?
+    /// The last session that ran to its end. The agent reads it for "What did I miss?".
+    @Published private(set) var finishedFocus: FinishedFocus?
+    /// The Focus tab shows the end of that session until it's dismissed or another one starts.
+    @Published private(set) var showsFinishedFocus = false
     let websites = WebsiteBlockingService()
     private lazy var engine = FocusEngineLock(directory: websites.directory)
     private let apps = ApplicationBlocker()
     private var timeline = FocusTimeline()
     private var timer: Timer?
     private var lastPublish = Date.distantPast
+    /// When the running focus period began, kept while sessions inside it come and go.
+    private var periodStart: Date?
     private var lastSlackEnd: Date?
     private var slackStatusApplied = false
     // Usage events: the focus period being tracked, how it ends, and apps Ortus closed in it.
@@ -81,6 +90,7 @@ final class FocusManager: ObservableObject {
             timeline.suppressedUntil = Date(timeIntervalSince1970: emergencyScheduleSuppressUntil)
         }
         if let data = UserDefaults.standard.data(forKey: "customFocusModes"), let saved = try? JSONDecoder().decode([FocusMode].self, from: data) { customModes = saved }
+        if let data = UserDefaults.standard.data(forKey: "editedBuiltInModes"), let saved = try? JSONDecoder().decode([FocusMode].self, from: data) { editedModes = saved }
         migrateToModesIfNeeded(freshInstall: freshInstall)
         websites.registerCompanion()
         apps.onClose = { [weak self] in self?.blockedAppClosed() }
@@ -95,7 +105,11 @@ final class FocusManager: ObservableObject {
     /// One sentence for the chat assistant about the user's focus right now.
     func chatContext(now: Date = Date()) -> String {
         guard isInFocus, let start = focusStartTime, let end = focusEndTime else {
-            return "The user is not in a focus session right now."
+            guard let last = finishedFocus, last.isNews(now: now) else { return "The user is not in a focus session right now." }
+            func time(_ date: Date) -> String { date.formatted(date: .omitted, time: .shortened) }
+            return "The user is not in a focus session right now. Their last one ran from \(time(last.start)) to \(time(last.end)) today. "
+                + "It blocked: \(last.blocked.summary). When they ask what they missed, check the connected tools for what arrived "
+                + "in those apps between those times, and lead with what needs them."
         }
         let elapsed = max(0, Int(now.timeIntervalSince(start) / 60))
         let left = max(0, Int((end.timeIntervalSince(now) / 60).rounded(.up)))
@@ -106,16 +120,19 @@ final class FocusManager: ObservableObject {
 
     // MARK: Modes
 
-    var modes: [FocusMode] { FocusMode.builtIn + customModes }
+    var modes: [FocusMode] { FocusMode.builtIn(edited: editedModes) + customModes }
     func mode(for selection: BlockSelection) -> FocusMode? { FocusMode.matching(selection, in: modes) }
     var nextCustomModeName: String { FocusMode.nextCustomName(in: customModes) }
 
-    /// Saves a custom mode, unless another mode has the same targets. Anything that used
+    /// Saves a mode, unless another mode has the same targets. Anything that used
     /// the mode's previous targets follows the edit, unless another mode still has them.
     func saveMode(_ mode: FocusMode) {
-        guard !mode.isBuiltIn, !mode.blocked.isEmpty, FocusMode.duplicate(of: mode, in: modes) == nil else { return }
-        let previous = customModes.first { $0.id == mode.id }
-        if let index = customModes.firstIndex(where: { $0.id == mode.id }) { customModes[index] = mode } else { customModes.append(mode) }
+        guard !mode.blocked.isEmpty, FocusMode.duplicate(of: mode, in: modes) == nil else { return }
+        let previous = modes.first { $0.id == mode.id }
+        if let original = mode.original {
+            editedModes.removeAll { $0.id == mode.id }
+            if mode != original { editedModes.append(mode) }
+        } else if let index = customModes.firstIndex(where: { $0.id == mode.id }) { customModes[index] = mode } else { customModes.append(mode) }
         Analytics.capture("mode_saved", ["new": previous == nil, "apps_count": mode.blocked.applications.count, "sites_count": mode.blocked.websites.count])
         // A copy of Socials saved by an older version must not drag Socials' schedules along.
         guard let previous, previous.blocked != mode.blocked, self.mode(for: previous.blocked) == nil else { return }
@@ -126,7 +143,7 @@ final class FocusManager: ObservableObject {
     }
     func deleteMode(_ mode: FocusMode) {
         customModes.removeAll { $0.id == mode.id }
-        if manualSelection == mode.blocked { manualSelection = FocusMode.social.blocked }
+        if manualSelection == mode.blocked { manualSelection = modes[0].blocked }
         Analytics.capture("mode_deleted")
     }
 
@@ -144,12 +161,15 @@ final class FocusManager: ObservableObject {
     func addSchedule(_ schedule: FocusSchedule) {
         guard schedule.hasValidTimeRange, !schedule.blocked.isEmpty else { return }
         schedules.append(schedule); ScheduleStore.save(schedules); refresh()
+        requestNotificationPermission()
         Analytics.capture("schedule_added", ["days_count": schedule.days.count])
     }
     func updateSchedule(_ schedule: FocusSchedule) {
         guard !activeScheduleIDs.contains(schedule.id), schedule.hasValidTimeRange, !schedule.blocked.isEmpty,
               let index = schedules.firstIndex(where: { $0.id == schedule.id }) else { return }
+        let turnedOn = schedule.isEnabled && !schedules[index].isEnabled
         schedules[index] = schedule; ScheduleStore.save(schedules); refresh()
+        if turnedOn { requestNotificationPermission() }
     }
     func deleteSchedule(_ schedule: FocusSchedule) {
         guard !activeScheduleIDs.contains(schedule.id) else { return }
@@ -171,7 +191,6 @@ final class FocusManager: ObservableObject {
 
     func startFocusSession(name: String = "Focus", duration: TimeInterval? = nil) {
         guard !isInFocus, !manualSelection.isEmpty, acquireEngine() else { return }
-        completionMessage = nil
         timeline.beginManual(at: Date(), duration: duration ?? 3600, blocked: manualSelection)
         refresh(forcePublish: true)
     }
@@ -180,7 +199,6 @@ final class FocusManager: ObservableObject {
         timeline.revertManual(at: Date())
         focusEndReason = "reverted"
         refresh(forcePublish: true)
-        completionMessage = "Focus cancelled. Your apps and websites are available."
     }
     func skipGracePeriod() {
         guard isInGracePeriod else { return }
@@ -201,13 +219,23 @@ final class FocusManager: ObservableObject {
         apps.finish(relaunch: true)
         focusEndReason = "emergency"
         refresh(forcePublish: true)
-        completionMessage = "Focus ended early. Your apps and websites are available."
     }
     func extendFocus(by seconds: TimeInterval) {
         timeline.extend(by: seconds)
         refresh(forcePublish: true)
         Analytics.capture("focus_extended", ["minutes": Int((seconds / 60).rounded())])
     }
+
+    /// The finished session the Focus tab still has to show, if any.
+    var finishedFocusToShow: FinishedFocus? {
+        guard showsFinishedFocus, !isInFocus, let finishedFocus, finishedFocus.isNews() else { return nil }
+        return finishedFocus
+    }
+    func dismissFinishedFocus() { showsFinishedFocus = false }
+    #if DEBUG
+    /// The snapshot harness shows the end of a session without waiting for one.
+    func pinFinishedFocusForSnapshot(_ focus: FinishedFocus?) { finishedFocus = focus; showsFinishedFocus = focus != nil }
+    #endif
 
     private func refresh(forcePublish: Bool = false) {
         let now = Date()
@@ -227,11 +255,16 @@ final class FocusManager: ObservableObject {
         let selection = effective.selection
         let wasActive = isInFocus
         let previousEnd = focusEndTime
+        // The session as it stood before this tick, in case this is the tick that ends it.
+        // A Mac asleep at the end wakes later, so the planned end is the real one.
+        let ending = periodStart.flatMap { start in previousEnd.map { FinishedFocus(start: start, end: min($0, now), blocked: activeSelection) } }
+        let ranToTheEnd = focusEndReason == "completed"
         let changed = activeSelection != selection || focusEndTime != effective.end || isInFocus != !effective.sessions.isEmpty
         if activeSelection != selection { activeSelection = selection }
         if isInFocus != !effective.sessions.isEmpty { isInFocus = !effective.sessions.isEmpty }
         let start = effective.sessions.map(\.start).min()
         if focusStartTime != start { focusStartTime = start }
+        periodStart = start == nil ? nil : periodStart ?? start
         if focusEndTime != effective.end { focusEndTime = effective.end }
         let name = effective.sessions.map(\.name).joined(separator: " + ")
         if currentSessionName != name { currentSessionName = name }
@@ -249,10 +282,16 @@ final class FocusManager: ObservableObject {
         if wasActive && !isInFocus {
             apps.finish(relaunch: relaunchSlackOnEnd)
             clearSlackStatusForFocus()
-            completionMessage = "Focus complete. Your apps and websites are available again."
-            sendNotification(title: "Focus complete", body: "Your apps and websites are available again.")
+            // Someone who ended it themselves already knows.
+            if ranToTheEnd, let ending {
+                finishedFocus = ending
+                showsFinishedFocus = true
+                sendNotification(title: "\(ending.length), done.", body: ending.openAgain, identifier: Self.finishedNotificationID)
+            }
         } else if !wasActive && isInFocus {
-            sendNotification(title: "Focus active", body: selection.summary)
+            showsFinishedFocus = false
+            // A session started by hand is no news to the person who just started it.
+            if !activeScheduleIDs.isEmpty { sendNotification(title: "Focus active", body: selection.summary) }
         }
         if selection.blocksSlack {
             if !slackStatusApplied || previousEnd != focusEndTime { applySlackStatusForFocus() }
@@ -319,6 +358,19 @@ final class FocusManager: ObservableObject {
             if dnd { try? await slackService.endSnooze() }
         }
     }
+    static let finishedNotificationID = "focus-finished"
+
+    /// macOS asks once, right after the user locks in by hand, adds a schedule or turns one
+    /// on: moments they chose, so the prompt never lands in the middle of a scheduled session.
+    func requestNotificationPermission() {
+        guard showNotifications, Bundle.main.bundleIdentifier != nil else { return }
+        #if DEBUG
+        // The snapshot harness adds schedules: it must not make macOS ask the person at the Mac.
+        if ProcessInfo.processInfo.environment["ORTUS_SNAPSHOT_DIR"] != nil { return }
+        #endif
+        Task { _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) }
+    }
+
     func sendNotification(title: String, body: String, identifier: String = UUID().uuidString) {
         guard showNotifications, Bundle.main.bundleIdentifier != nil else { return }
         Task {

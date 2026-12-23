@@ -50,6 +50,8 @@ struct ContentView: View {
         .ortusLockAppearance(locked: focusManager.isInFocus)
         .onAppear {
             Analytics.panelOpened()
+            // The first look after a session ends is its end, whatever tab was open before.
+            if focusManager.finishedFocusToShow != nil { selectedTab = 0 }
             claudeCodeService.detectIfNeeded()
             Task { await updateService.checkForUpdates() }
         }

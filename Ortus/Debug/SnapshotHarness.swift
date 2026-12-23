@@ -68,8 +68,19 @@ enum SnapshotHarness {
             await render("focus-no-browser", tab: 0, state: "no-browser")
             await render("focus-intro", tab: 0, state: "focus-intro")
             await render("focus-modes", tab: 0, height: 760, state: "modes")
-            await render("mode-editor", tab: 0, height: 760, state: "mode-editor")
+            await render("focus-modes-hover", tab: 0, height: 760, state: "modes-hover")
+            await render("mode-editor", tab: 0, state: "mode-editor")
+            await render("mode-editor-same", tab: 0, height: 760, state: "mode-editor-same")
+            await render("mode-edit-same", tab: 0, height: 760, state: "mode-edit-same")
+            // The end of a session: both kinds of target, then a websites-only one of an odd length.
+            for (name, minutes, blocked) in [("focus-finished", 120.0, BlockSelection.union([FocusMode.messages.blocked, .init(websites: ["linkedin.com", "reddit.com", "x.com", "twitter.com"])])),
+                                             ("focus-finished-long", 150.0, FocusMode.everything.blocked)] {
+                focusManager.pinFinishedFocusForSnapshot(FinishedFocus(start: .now.addingTimeInterval(-minutes * 60), end: .now, blocked: blocked))
+                await render(name, tab: 0)
+            }
+            focusManager.pinFinishedFocusForSnapshot(nil)
             await render("browser-setup", tab: 0, state: "browser-setup")
+            await render("browser-setup-mixed", tab: 0, state: "browser-setup-mixed")
             await render("browser-setup-folder", tab: 0, height: 760, state: "browser-setup-folder")
             await render("browser-setup-folder-error", tab: 0, height: 760, state: "browser-setup-folder-error")
             await render("schedule", tab: 1)
@@ -89,6 +100,12 @@ enum SnapshotHarness {
             await render("mode-delete", tab: 0, state: "mode-delete")
             focusManager.manualSelection = manual
             focusManager.customModes.removeAll { $0.id == deepWork.id }
+            // A built-in mode with an edit: it can go back to its default.
+            var socials = FocusMode.social
+            socials.blocked = .union([socials.blocked, .init(websites: ["youtube.com"])])
+            focusManager.saveMode(socials)
+            await render("mode-edit-built-in", tab: 0, height: 760, state: "mode-edit")
+            focusManager.saveMode(.social)
             // A schedule that's on next to the default one, which is off. It starts in three
             // hours, so it never starts a session while rendering.
             let hour = (Calendar.current.component(.hour, from: .now) + 3) % 24
@@ -160,6 +177,10 @@ enum SnapshotHarness {
             await render("chat-setup-small", tab: 3, height: 320, state: "chat-setup")
             await render("slack-setup", tab: 3, height: 760, state: "slack-setup")
             if !focusManager.isInFocus, ProcessInfo.processInfo.environment["ORTUS_SNAPSHOT_SESSION"] != nil {
+                // A session that really runs to its end: the panel must say so by itself.
+                focusManager.startFocusSession(name: "Focus", duration: 3)
+                try? await Task.sleep(for: .seconds(5))
+                await render("focus-finished-session", tab: 3)
                 focusManager.startFocusSession(name: "Focus", duration: 3600)
                 await render("focus-grace", tab: 0)
                 try? await Task.sleep(for: .seconds(31))

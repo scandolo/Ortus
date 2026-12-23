@@ -20,14 +20,18 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
         if Bundle.main.bundleIdentifier != nil { UNUserNotificationCenter.current().delegate = self }
     }
 
-    /// Clicking the update notification opens the panel on Settings, where the update button is.
+    /// Clicking a notification opens the panel where it leads: an update on Settings, where its
+    /// button is, and a finished session on Focus.
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
                                             withCompletionHandler completionHandler: @escaping () -> Void) {
         let identifier = response.notification.request.identifier
         completionHandler()
-        guard identifier == UpdateService.notificationID else { return }
         Task { @MainActor in
-            router?.requestedTab = 3
+            switch identifier {
+            case UpdateService.notificationID: router?.requestedTab = 3
+            case FocusManager.finishedNotificationID: router?.requestedTab = 0
+            default: return
+            }
             Self.openPanel()
         }
     }
@@ -253,12 +257,14 @@ struct OrtusApp: App {
         }
         SnapshotHarness.runIfRequested(focusManager: focusManager) { tab, height, state in
             let modal: PanelModal? = switch state {
-            case "browser-setup", "browser-setup-folder", "browser-setup-folder-error": .browserSetup
+            case "browser-setup", "browser-setup-mixed", "browser-setup-folder", "browser-setup-folder-error": .browserSetup
             case "slack-setup": .slackSetup
             case "chat-setup": .chatSetup
             case "chat-intro", "chat-intro-no-agent": .chatIntro
             case "focus-intro": .focusIntro(selection: focusManager.manualSelection, minutes: 90) {}
-            case "mode-editor": .modeEditor(FocusMode(name: focusManager.nextCustomModeName, blocked: focusManager.manualSelection)) { _ in }
+            case "mode-editor": .modeEditor(FocusMode(name: focusManager.nextCustomModeName, blocked: BlockSelection())) { _ in }
+            case "mode-editor-same": .modeEditor(FocusMode(name: focusManager.nextCustomModeName, blocked: FocusMode.social.blocked)) { _ in }
+            case "mode-edit-same": .modeEditor(FocusMode(id: FocusMode.social.id, name: "Socials", blocked: FocusMode.messages.blocked)) { _ in }
             case "end-focus-early": .endFocusEarly
             default: nil
             }

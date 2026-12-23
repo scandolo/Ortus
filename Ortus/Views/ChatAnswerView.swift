@@ -396,8 +396,8 @@ private struct DraftCard: View {
                     BrandGlyph(id: draft.source, size: 14)
                 }
                 if sent == nil {
-                    Text("DRAFT")
-                        .font(OrtusFont.text(11, .extraBold)).tracking(1.2)
+                    Text("Draft")
+                        .font(OrtusTheme.Typo.badge)
                         .padding(.horizontal, 8)
                         .frame(height: 22)
                         .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(OrtusTheme.cardChip))
