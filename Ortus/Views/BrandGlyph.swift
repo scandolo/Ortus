@@ -276,6 +276,7 @@ struct BlockedStack: View {
 /// circles, overlapping. Hovering names everything.
 struct ModeGlyphs: View {
     let selection: BlockSelection
+    @Environment(\.snapshotState) private var snapshotState
 
     /// Socials and messages take turns, so a mode that blocks both looks like it: with one
     /// kind first, Everything and Socials showed the same three marks.
@@ -310,52 +311,75 @@ struct ModeGlyphs: View {
                 .foregroundStyle(OrtusTheme.textMuted)
                 .frame(width: 18, alignment: .leading)
         }
-        .blockedNames(items, alignment: .trailing)
+        .blockedNames(items, alignment: .trailing, snapshot: snapshotState == "modes-hover" && items.count == BlockingPreset.all.count)
     }
 }
 
-// MARK: - Names on hover
+// MARK: - Words on hover
 
-/// The names behind a row of marks, in a small bubble above it while the pointer is there.
-/// Drawn by Ortus because macOS holds back its own tooltips in an app that isn't active, and
-/// the menu bar panel opens without activating Ortus.
-private struct BlockedNames: ViewModifier {
-    let items: [BlockedItem]
-    let alignment: HorizontalAlignment
+/// What a mark means, in a small bubble once the pointer rests on it; passing over it shows
+/// nothing. Drawn by Ortus because macOS holds back its own tooltips in an app that isn't
+/// active, and the menu bar panel opens without activating Ortus.
+private struct HoverLabel<Bubble: View>: ViewModifier {
+    /// Shows the bubble in a snapshot, where there's no pointer.
+    let snapshot: Bool
+    let alignment: Alignment
+    @ViewBuilder let bubble: Bubble
     @State private var isHovering = false
-    @Environment(\.snapshotState) private var snapshotState
+    @State private var hasRested = false
 
-    private var isShown: Bool {
-        isHovering || snapshotState == "modes-hover" && alignment == .trailing && items.count == BlockingPreset.all.count
-    }
+    private var isShown: Bool { isHovering && hasRested || snapshot }
 
     func body(content: Content) -> some View {
         content
             .contentShape(Rectangle())
             .onHover { isHovering = $0 }
-            // The bubble grows up from a zero-height line along the top edge.
-            .overlay(alignment: .top) { Color.clear.frame(height: 0).overlay(alignment: Alignment(horizontal: alignment, vertical: .bottom)) {
-                if isShown, !items.isEmpty {
-                    Text(items.map(\.name).joined(separator: ", "))
-                        .font(OrtusFont.text(13, .medium))
-                        .foregroundStyle(OrtusTheme.onStrong)
-                        .multilineTextAlignment(.leading)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.horizontal, 11).padding(.vertical, 8)
-                        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(OrtusTheme.strong))
-                        .frame(width: 236, alignment: Alignment(horizontal: alignment, vertical: .bottom))
-                        .padding(.bottom, 6)
-                        .allowsHitTesting(false)
-                        .transition(.opacity)
-                }
-            } }
+            .task(id: isHovering) {
+                hasRested = false
+                guard isHovering, (try? await Task.sleep(for: .milliseconds(400))) != nil else { return }
+                hasRested = true
+            }
+            .overlay(alignment: alignment) {
+                if isShown { bubble.allowsHitTesting(false).transition(.opacity) }
+            }
             .animation(.easeOut(duration: 0.12), value: isShown)
             .zIndex(isShown ? 1 : 0)
     }
 }
 
+private struct HoverBubble: View {
+    let text: String
+    var body: some View {
+        Text(text)
+            .font(OrtusFont.text(13, .medium))
+            .foregroundStyle(OrtusTheme.onStrong)
+            .multilineTextAlignment(.leading)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 11).padding(.vertical, 8)
+            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(OrtusTheme.strong))
+    }
+}
+
 extension View {
-    func blockedNames(_ items: [BlockedItem], alignment: HorizontalAlignment = .leading) -> some View {
-        modifier(BlockedNames(items: items, alignment: alignment))
+    /// A few words to the left of a mark, so they stay inside its row.
+    func hoverLabel(_ text: String, snapshot: Bool = false) -> some View {
+        modifier(HoverLabel(snapshot: snapshot, alignment: .leading) {
+            // Grows left from a zero-width line along the leading edge.
+            Color.clear.frame(width: 0).overlay(alignment: .trailing) { HoverBubble(text: text).fixedSize() }
+        })
+    }
+
+    /// The names behind a row of marks, above it.
+    func blockedNames(_ items: [BlockedItem], alignment: HorizontalAlignment = .leading, snapshot: Bool = false) -> some View {
+        modifier(HoverLabel(snapshot: snapshot, alignment: .top) {
+            // Grows up from a zero-height line along the top edge.
+            let above = Alignment(horizontal: alignment, vertical: .bottom)
+            Color.clear.frame(height: 0).overlay(alignment: above) {
+                if !items.isEmpty {
+                    HoverBubble(text: items.map(\.name).joined(separator: ", "))
+                        .frame(width: 236, alignment: above).padding(.bottom, 6)
+                }
+            }
+        })
     }
 }

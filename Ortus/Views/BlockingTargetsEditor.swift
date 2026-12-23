@@ -64,7 +64,7 @@ struct ModePicker: View {
         .modifier(BoxedCard(boxed: boxed))
         .onAppear {
             if snapshotState?.hasPrefix("modes") == true || snapshotState == "schedule-modes" { expanded = true }
-            if snapshotState == "mode-edit" || snapshotState == "mode-delete", let current { edit(current) }
+            if ["mode-edit", "mode-edit-hover", "mode-delete"].contains(snapshotState), let current { edit(current) }
         }
     }
 
@@ -194,6 +194,7 @@ struct BlockingTargetsEditor: View {
     @Binding var selection: BlockSelection
     @State private var website = ""
     @State private var inputError: String?
+    @Environment(\.snapshotState) private var snapshotState
 
     private var addedPresets: [BlockingPreset] { BlockingPreset.all.filter { selection.fullyContains($0) } }
     private var suggestedPresets: [BlockingPreset] { BlockingPreset.all.filter { !selection.contains($0) } }
@@ -208,15 +209,15 @@ struct BlockingTargetsEditor: View {
         VStack(alignment: .leading, spacing: OrtusTheme.spacingMD) {
             OrtusGroup {
                 ForEach(addedPresets) { preset in
-                    targetRow(preset.title) { BrandGlyph(id: preset.id, size: 18) } remove: { selection.set(preset, enabled: false) }
+                    targetRow(preset.title, website: !preset.selection.websites.isEmpty, app: !preset.selection.applications.isEmpty) { BrandGlyph(id: preset.id, size: 18) } remove: { selection.set(preset, enabled: false) }
                     OrtusGroupDivider()
                 }
                 ForEach(otherWebsites, id: \.self) { domain in
-                    targetRow(domain) { BrandGlyph(id: BrandGlyph.websiteID(for: domain) ?? "", size: 18) } remove: { selection.websites.removeAll { $0 == domain } }
+                    targetRow(domain, website: true) { BrandGlyph(id: BrandGlyph.websiteID(for: domain) ?? "", size: 18) } remove: { selection.websites.removeAll { $0 == domain } }
                     OrtusGroupDivider()
                 }
                 ForEach(otherApplications) { app in
-                    targetRow(app.name) { appIcon(app) } remove: { selection.applications.removeAll { $0.id == app.id } }
+                    targetRow(app.name, app: true) { appIcon(app) } remove: { selection.applications.removeAll { $0.id == app.id } }
                     OrtusGroupDivider()
                 }
                 HStack(spacing: 14) {
@@ -278,8 +279,18 @@ struct BlockingTargetsEditor: View {
         }
     }
 
-    private func targetRow<Icon: View>(_ title: String, @ViewBuilder icon: () -> Icon, remove: @escaping () -> Void) -> some View {
-        OrtusListRow(title: title) { icon() } trailing: {
+    private func targetRow<Icon: View>(_ title: String, website: Bool = false, app: Bool = false, @ViewBuilder icon: () -> Icon, remove: @escaping () -> Void) -> some View {
+        // Slack and WhatsApp block two things, which the name alone doesn't say.
+        let blocks = app && website ? "App and website" : app ? "App" : "Website"
+        return OrtusListRow(title: title) { icon() } trailing: {
+            HStack(spacing: 8) {
+                if app { OrtusIcon(.laptop, size: 15) }
+                if website { OrtusIcon(.globe, size: 14) }
+            }
+            .foregroundStyle(OrtusTheme.textMuted)
+            .padding(.horizontal, 8).frame(height: 28)
+            .hoverLabel(blocks, snapshot: snapshotState == "mode-edit-hover" && title == "Slack")
+            .accessibilityElement(children: .ignore).accessibilityLabel("Blocks: \(blocks)")
             Button(action: remove) {
                 OrtusIcon(.close, size: 10).foregroundStyle(OrtusTheme.text)
                     .frame(width: 28, height: 28)
