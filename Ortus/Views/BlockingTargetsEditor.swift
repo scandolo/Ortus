@@ -289,7 +289,7 @@ struct BlockingTargetsEditor: View {
             }
             .foregroundStyle(OrtusTheme.textMuted)
             .padding(.horizontal, 8).frame(height: 28)
-            .hoverLabel(blocks, snapshot: snapshotState == "mode-edit-hover" && title == "Slack")
+            .hoverWords(blocks, snapshot: snapshotState == "mode-edit-hover" && title == "Slack")
             .accessibilityElement(children: .ignore).accessibilityLabel("Blocks: \(blocks)")
             Button(action: remove) {
                 OrtusIcon(.close, size: 10).foregroundStyle(OrtusTheme.text)
