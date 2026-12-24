@@ -11,7 +11,7 @@ struct OrtusIcon: View {
         case focus, schedule, chat, settings, locked, blocked, addTime, agent
         // Same family
         case power, hide, bars, spark, update, globe, hash, mail, warn, close, plus, send
-        case copy, edit, chevronRight, chevronDown, check, undo, terminal, link, shield, folder, app, key, stop, reload, trash
+        case copy, edit, chevronRight, chevronDown, check, undo, terminal, link, shield, folder, app, laptop, key, stop, reload, trash
     }
 
     let name: Name
@@ -125,6 +125,8 @@ struct OrtusIcon: View {
             return [fill("M2 4h8l2 2.5h10V20H2Z", evenOdd: false)]
         case .app:
             return [fill("M3 3h18v18H3ZM5.6 8.2v10.2h12.8V8.2Z")]
+        case .laptop:
+            return [fill("M4 4h16v12H4ZM6.5 6.5v7h11v-7Z"), rect(1, 17.5, 22, 2.8)]
         case .key:
             return [fill("M8 6a6 6 0 1 1 0 12a6 6 0 1 1 0-12ZM8 10.2a1.8 1.8 0 1 0 0 3.6a1.8 1.8 0 1 0 0-3.6Z"), rect(13, 10.6, 9, 2.8), rect(18.2, 13, 2.8, 4)]
         case .stop:
