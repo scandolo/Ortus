@@ -97,6 +97,7 @@ enum SnapshotHarness {
             focusManager.customModes.append(deepWork)
             focusManager.manualSelection = deepWork.blocked
             await render("mode-edit", tab: 0, height: 760, state: "mode-edit")
+            await render("mode-edit-hover", tab: 0, height: 760, state: "mode-edit-hover")
             await render("mode-delete", tab: 0, state: "mode-delete")
             focusManager.manualSelection = manual
             focusManager.customModes.removeAll { $0.id == deepWork.id }
