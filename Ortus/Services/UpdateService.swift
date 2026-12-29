@@ -1,7 +1,10 @@
 import Foundation
 import AppKit
 import Combine
+import os
 import OrtusCore
+
+private let updateLog = Logger(subsystem: "com.ortusmode.app", category: "update")
 
 /// Lightweight in-app updater. Reads the feed on ortusmode.com (`UpdateFeed`),
 /// and if it names a newer version, downloads that zip, checks the new bundle is
@@ -27,9 +30,10 @@ final class UpdateService: ObservableObject {
     @Published private(set) var state: UpdateState = .idle
     /// The user asked to update during a focus session; it installs once focus is over.
     @Published private(set) var installsAfterFocus = false
-    /// False when this user can't swap the app bundle (a non-admin account, an app another
-    /// user installed, or Ortus running from the DMG). Settings then offers the download.
+    /// False when this copy can't be swapped in place. Settings then says why and offers the download.
     @Published private(set) var canInstallInPlace = true
+    /// Why `canInstallInPlace` is false. Nil when an in-place update can run.
+    @Published private(set) var installBlock: UpdateInstaller.Block?
     nonisolated static let downloadPage = URL(string: "https://ortusmode.com/download")!
     private var focusEndWatch: AnyCancellable?
     /// How long to stay out of focus before a scheduled update restarts Ortus, so a
@@ -52,9 +56,10 @@ final class UpdateService: ObservableObject {
     #if DEBUG
     private var pinnedForSnapshot = false
     /// The snapshot harness shows a fixed state; checks leave it alone.
-    func pinForSnapshot(_ state: UpdateState, canInstallInPlace: Bool = true) {
+    func pinForSnapshot(_ state: UpdateState, canInstallInPlace: Bool = true, installBlock: UpdateInstaller.Block? = nil) {
         self.state = state
         self.canInstallInPlace = canInstallInPlace
+        self.installBlock = installBlock
         pinnedForSnapshot = true
     }
     #endif
@@ -89,7 +94,7 @@ final class UpdateService: ObservableObject {
             let latest = entry.version
             if UpdateFeed.isVersion(latest, newerThan: currentVersion) {
                 latestZip = entry.zip
-                canInstallInPlace = UpdateInstaller.canReplace(bundleAt: Bundle.main.bundleURL)
+                refreshInstallability()
                 state = .available(version: latest)
                 Analytics.capture("update_available", ["from": currentVersion, "to": latest])
             } else {
@@ -130,10 +135,7 @@ final class UpdateService: ObservableObject {
         guard Bundle.main.object(forInfoDictionaryKey: "OrtusPreviewBuild") as? Bool != true else { return }
         guard case .available = state, let zip = latestZip else { return }
         // Swapping the bundle would fail, so don't quit Ortus for it: Settings offers the download.
-        guard UpdateInstaller.canReplace(bundleAt: Bundle.main.bundleURL) else {
-            canInstallInPlace = false
-            return
-        }
+        guard refreshInstallability().canReplace else { return }
         guard !isInFocus else {
             state = .failed("Finish your focus session before updating.")
             return
@@ -179,6 +181,25 @@ final class UpdateService: ObservableObject {
                     await self.downloadAndInstall(isInFocus: focusManager.isInFocus)
                 }
             }
+    }
+
+    /// Re-reads where this copy is running from. Logs the resolved path and the failed check
+    /// so a download-only update can be traced in Console. The path is the only personal
+    /// data on the line; it stays on this Mac (it is not an analytics property).
+    @discardableResult
+    private func refreshInstallability() -> UpdateInstaller.Assessment {
+        let assessment = UpdateInstaller.assess(bundleAt: Bundle.main.bundleURL)
+        canInstallInPlace = assessment.canReplace
+        installBlock = assessment.block
+        if let block = assessment.block {
+            updateLog.error("Update can't install in place. app=\(assessment.bundlePath, privacy: .public) parent=\(assessment.parentPath, privacy: .public) check=\(block.checkName, privacy: .public)")
+        }
+        return assessment
+    }
+
+    /// Selects the running app in Finder so it can be dragged into Applications.
+    func revealRunningApp() {
+        NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
     }
 
     // MARK: - Helpers

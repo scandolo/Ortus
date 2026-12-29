@@ -410,6 +410,7 @@ struct CoreChecks {
         update.versionsCompareNumerically()
         try update.verifierRejectsCodeThatIsntOurRelease()
         try update.updateNeverLeavesABrokenApp()
+        update.replaceNeedsAWritableFolderAndBundle()
         let credentials = CredentialTests()
         credentials.migrationKeepsTheKeychainValueAndCopiesTheRest()
         credentials.migrationKeepsTheFileWhenAWriteFails()
