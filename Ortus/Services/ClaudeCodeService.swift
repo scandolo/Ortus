@@ -496,7 +496,11 @@ final class ClaudeCodeService: ObservableObject {
         // Codex reads stdin to the end when it isn't a terminal: give it nothing to wait for.
         process.standardInput = FileHandle.nullDevice
         // Carry through HOME / PATH / etc so the CLI finds its config and the user's auth.
-        process.environment = ProcessInfo.processInfo.environment
+        var environment = ProcessInfo.processInfo.environment
+        // Every message is a new `claude -p`, which by default answers before the user's claude.ai
+        // connectors have loaded and says Slack isn't connected. Wait for them (up to 5 s).
+        environment["MCP_CONNECTION_NONBLOCKING"] = "0"
+        process.environment = environment
         process.arguments = arguments
 
         currentProcess = process
